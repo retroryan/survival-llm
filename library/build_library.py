@@ -89,6 +89,9 @@ for site, (label, topic) in SE_SITES.items():
         f"se-{site}", f"{label} (Stack Exchange)", topic, "se", f"https://{site}.stackexchange.com/")
 
 WIKI_FAMILY = {"wikipedia", "wikimed"}  # same articles can appear in both; keep one copy
+# Sources another source copies whole: the Post Disaster library holds every document of these four, word for
+# word. It is built after them and skips the titles they have, so each document is in the index once.
+SUPERSETS = {"post-disaster": {"medical-library", "water", "food-prep", "knots"}}
 
 # Each source's license, shown with its articles in the app (CC licenses ask for the license with every copy).
 CC_BY_SA = "https://creativecommons.org/licenses/by-sa/4.0/"
@@ -405,6 +408,29 @@ def reused_docs(key, origin, url_prefix, skip=None):
     return docs()
 
 
+PACK_ARTICLE = re.compile(r"^---\n\n(?=# [^\n]*\nSource: )", re.M)
+
+
+def pack_docs(folder):
+    """Articles from a source's text copied out of a published pack (library/fetch_pack_source.py), for a source
+    whose ZIM Kiwix withdrew. Each article is "# title", "Source: label | url", a blank line, the text, "---"."""
+    for name in sorted(n for n in os.listdir(folder) if n.endswith(".md")):
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            shard = f.read()
+        for article in PACK_ARTICLE.split(shard):
+            head, _, body = article.partition("\n\n")
+            lines = head.split("\n")
+            if len(lines) != 2 or not lines[0].startswith("# ") or not lines[1].startswith("Source: "):
+                continue
+            url = lines[1].partition(" | ")[2]
+            body = body.rstrip()
+            if body.endswith("\n---"):
+                body = body[:-4].rstrip()
+            elif body == "---":
+                body = ""
+            yield lines[0][2:], url, body
+
+
 def zim_docs(path, kind, skip=None):
     from libzim.reader import Archive
     count = Archive(path).entry_count
@@ -550,10 +576,11 @@ def build_source(db, key, label, topic, origin, docs_iter):
     start = time.time()
     print(f"building {key} from {os.path.basename(origin)}", flush=True)
     seen_titles = set()
-    if key in WIKI_FAMILY:
+    kin = WIKI_FAMILY if key in WIKI_FAMILY else SUPERSETS.get(key)
+    if kin:
         seen_titles = {t.lower() for (t,) in db.execute(
             "SELECT d.title FROM docs d JOIN sources s ON s.id = d.source_id WHERE s.key IN (%s)"
-            % ",".join("?" * len(WIKI_FAMILY)), sorted(WIKI_FAMILY))}
+            % ",".join("?" * len(kin)), sorted(kin))}
     db.execute("BEGIN")
     try:
         db.execute("DELETE FROM sources WHERE key=?", (key,))  # leftover from an interrupted run
@@ -616,8 +643,10 @@ def main():
         folder = os.path.join(RAW_DIR, sub)
         if os.path.exists(os.path.join(folder, "manifest.json")):
             changed |= build_source(db, key, label, topic, folder, manual_docs(folder))
-    # WikiMed before Wikipedia so medical articles keep WikiMed as their source.
-    order = sorted(ZIM_SOURCES, key=lambda k: (k != "wikipedia_en_medicine_nopic", k == "wikipedia_en_top1m_nopic"))
+    # WikiMed before Wikipedia so medical articles keep WikiMed as their source; Post Disaster after the four
+    # libraries it copies (SUPERSETS).
+    order = sorted(ZIM_SOURCES, key=lambda k: (k != "wikipedia_en_medicine_nopic", k == "zimgit-post-disaster_en",
+                                               k == "wikipedia_en_top1m_nopic"))
     for prefix in order:
         key, label, topic, kind, url_prefix = ZIM_SOURCES[prefix]
         files = sorted(f for f in glob.glob(os.path.join(ZIM_DIR, prefix + "_*.zim")) if os.path.exists(f + ".done"))
@@ -629,6 +658,15 @@ def main():
             docs = ((t, FIXED_URLS.get(key) or (url_prefix + p if url_prefix else p), x)
                     for t, p, x in zim_docs(path, kind, SKIP_PATHS.get(key)))
         changed |= build_source(db, key, label, topic, path, docs)
+    # Sources Kiwix withdrew (WikEM, 2026-10-29), copied from a published pack; a ZIM, when there is one, wins.
+    pack_dir = os.path.join(RAW_DIR, "pack")
+    by_key = {v[0]: v for v in ZIM_SOURCES.values()}
+    for key in sorted(os.listdir(pack_dir)) if os.path.isdir(pack_dir) else []:
+        folder = os.path.join(pack_dir, key)
+        if key in by_key and os.path.exists(os.path.join(folder, "pack.json")):
+            with open(os.path.join(folder, "pack.json")) as f:
+                origin = "pack-{pack}-{version}".format(**json.load(f))
+            changed |= build_source(db, key, by_key[key][1], by_key[key][2], origin, pack_docs(folder))
     for key, text in LICENSES.items():
         db.execute("UPDATE sources SET license=? WHERE key=?", (text, key))
     if changed:

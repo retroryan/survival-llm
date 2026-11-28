@@ -14,7 +14,7 @@ inside every library download. Licenses and terms were checked on 2026-10-24.
 |---|---|---|---|---|
 | Wikipedia, about 930,000 of the most-read articles | General knowledge | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), Wikipedia contributors | Everything | Kiwix `wikipedia_en_top1m` |
 | WikiMed | Medical encyclopedia (Wikipedia medicine) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), Wikipedia contributors | Both | Kiwix `wikipedia_en_medicine` |
-| WikEM | Emergency medicine | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), WikEM contributors | Both | Kiwix `wikem_en_all` |
+| WikEM | Emergency medicine | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), WikEM contributors | Both | Kiwix `wikem_en_all` (Kiwix withdrew it on 2026-10-29, so new builds copy it from the 2026-10-28 pack with `library/fetch_pack_source.py`) |
 | MedlinePlus (NLM-written pages only) | Health topics, lab tests, genetics | Public domain (U.S. National Library of Medicine) | Both | Kiwix `medlineplus.gov_en_all`; licensed sections removed (see below) |
 | UK Medicines A to Z | How to take common medicines safely | Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). A static copy of the nhs.uk medicines pages as of September 2026; under the NHS website's terms it is not presented as the NHS website. | Both | Kiwix `nhs.uk_en_medicines` |
 | CDC Travelers' Health | Disease, water and food safety | Public domain (CDC). Includes the online CDC Yellow Book; its printed edition is published by Oxford University Press. | Both | Kiwix `wwwnc.cdc.gov_en_all` |

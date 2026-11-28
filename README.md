@@ -161,9 +161,10 @@ bottom of the window name the branch and commit it runs, and it never updates it
 ## Build the library
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install libzim lxml trafilatura
+python3 -m venv .venv && .venv/bin/pip install libzim lxml lxml_html_clean trafilatura
 python3 library/fetch_zims.py        # Kiwix ZIM sources (about 50 GB, temporary)
 python3 library/fetch_manuals.py     # U.S. government, IFRC and WHO manuals
+python3 library/fetch_pack_source.py wikem   # WikEM text from the published pack (Kiwix withdrew its ZIM)
 .venv/bin/python library/fetch_risk.py   # risk references (death-rate statistics, micromort articles)
 curl -L -o library.noindex/raw/wikihowAll.csv \
   https://huggingface.co/datasets/Lajvi/wikihowAll/resolve/main/wikihowAll.csv   # wikiHow (620 MB)

@@ -5,3 +5,5 @@ library.noindex/
 dist/
 packaging/cache/
 .DS_Store
+embeddings.noindex/
+.idea/
