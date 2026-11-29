@@ -600,8 +600,16 @@ Acetaminophen, Dextromethorphan, Pseudoephedrine)": matching ignored commas, so 
 read as the Acetaminophen/dextromethorphan product and hid the single medicines. Names no longer match across a comma
 or semicolon (needs `load`).
 
+**Fifth rebuild (2026-11-29, 607 s, 11.2 GB peak).** 696,049 topics, 102,782 typed edges, 12,221,013 links; film
+edges 0. Pseudoephedrine is back for Ibuprofen and Paracetamol, and nothing else in the 204-edge sample changed.
+Kinds: Condition 9,959, Symptom 908, Treatment 899, Medicine 12,193, Plant 17,353. The text pass took 147 s and
+mentions 220 s (81–110 s and 151–162 s before), so splitting at commas costs about a minute. The peak memory of the
+five loads (10.5, 10.6, 11.9, 12.5, 11.2 GB) goes up and down with the Mac's state, not the code.
+
 Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
-has no typed edges. Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
+has no typed edges. Redirects from odd titles ("run" to Linux, "rest" to REST) give a few dozen wrong
+section edges. A brand's ingredients list ("Dayquil (containing Acetaminophen, ... Pseudoephedrine)") reads as
+"Paracetamol: interacts with Pseudoephedrine". Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
 
 **Measured on this Mac, on the medical build.** The build covered WikiMed, NHS medicines, MedlinePlus, WikEM and
 Outdoors Stack Exchange (`build_graph.py load --only wikimed,nhs-medicines,medlineplus,wikem,se-outdoors`).
