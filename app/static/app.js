@@ -140,6 +140,7 @@ async function loadStatus() {
   if (libraryDialog.open) renderLibrary();
   renderReaderLibrary();
   els.libraryBtn.hidden = !state.library && !state.my_files?.ready;
+  $("map-btn").hidden = state.graph?.status !== "on";
   renderVersion();
   schedulePoll();
 }
@@ -886,8 +887,9 @@ async function ask(text) {
     reasonStatus(false);
   };
   const reasonStep = (ev) => {  // a lookup between its thoughts; an article it read opens on a click, as above
-    const what = row({ search: "Searched", read: "Read", show: "Opened" }[ev.type], "r-step");
-    if (ev.type === "search") { what.textContent = `the library for “${ev.query}”`; return; }
+    const what = row({ search: "Searched", read: "Read", show: "Opened", topic: "Explored" }[ev.type], "r-step");
+    if (ev.type === "search") { what.textContent = `the library for “${ev.query}”${searchCounts(ev)}`; return; }
+    if (ev.type === "topic") { what.appendChild(topicButton(ev)); return; }
     const b = document.createElement("button");
     b.type = "button";
     b.className = "linklike";
@@ -895,7 +897,7 @@ async function ask(text) {
     b.onclick = () => openArticle(ev.id, ev.type === "read" ? "The answer used this part" : "The answer pointed here", b);
     what.appendChild(b);
   };
-  const lookupLabel = (ev) => (ev.type === "search" ? `Searched the library: “${ev.query}”`
+  const lookupLabel = (ev) => (ev.type === "search" ? `Searched the library: “${ev.query}”${searchCounts(ev)}`
     : ev.type === "read" ? `Read: ${ev.title} · ${ev.source}` : `Opened for you: ${ev.title}`);
   reasonStatus(false);
   if (firstLoad) note("Loading the AI into memory. The first answer can take a minute, and the fans may spin up; that's normal.");
@@ -912,7 +914,7 @@ async function ask(text) {
     if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || `error ${resp.status}`);
     for await (const ev of events(resp)) {
       if (ev.type !== "thinking") endThought();
-      if (["search", "read", "show", "retry"].includes(ev.type)) {
+      if (["search", "read", "show", "topic", "retry"].includes(ev.type)) {
         if (answer) { answer = ""; render(); }  // text before a lookup, or before it was asked again, is not the answer
         if (ev.type !== "retry") reasonStep(ev);
       }
@@ -929,6 +931,7 @@ async function ask(text) {
       else if (ev.type === "memory_failed") memoryNote(remembered, "Couldn't update memory this time.");
       else if (ev.type === "memory_unchanged") memoryNote(remembered, "Memory didn't change. You can edit it yourself:", true);
       else if (ev.type === "search") note(lookupLabel(ev));
+      else if (ev.type === "topic") { activity.appendChild(topicButton(ev, "Explored the topic: ")); steps += 1; scrollDown(); }
       else if (ev.type === "read") note(lookupLabel(ev), ev.id, "The answer used this part");
       else if (ev.type === "show") {
         note(lookupLabel(ev), ev.id, "The answer pointed here");
@@ -995,15 +998,37 @@ async function ask(text) {
   }
 }
 
+// " · 8 matching words, 8 by meaning" after a search step, when it searched both ways
+function searchCounts(ev) {
+  if (ev.meaning_status !== "on") return "";
+  const n = (how) => (ev.results || []).filter((r) => (r.how || "words") === how).length;
+  return ` · ${n("words")} matching words, ${n("meaning")} by meaning`;
+}
+
+// Search results it saw, under "Matching words" and "Related by meaning" when there are any by meaning (saved chats
+// from before meaning search have no "how": they're all matching words).
+function addResultGroups(el, list, strong) {
+  const words = list.filter((s) => s.how !== "meaning"), meaning = list.filter((s) => s.how === "meaning");
+  const groups = meaning.length ? [["Matching words", words, "This matched the search"],
+    ["Related by meaning", meaning, "This is related to the search by meaning"]] : [[null, words, "This matched the search"]];
+  for (const [title, items, how] of groups) {
+    if (!items.length) continue;
+    if (title) el.insertAdjacentHTML("beforeend", `<div class="label sublabel">${title}</div>`);
+    for (const s of items) el.appendChild(sourceButton(s, how, strong));
+  }
+}
+
 function showSources(el, ev) {
   el.innerHTML = "";
   const read = ev.sources || [], seen = ev.seen || [];
+  const first = (how) => seen.filter((s) => (s.how === "meaning") === (how === "meaning")).slice(0, 5);
+  const shown = read.length ? [] : [...first("words"), ...first("meaning")];
   if (read.length) {
     el.insertAdjacentHTML("beforeend", `<div class="label">Sources it read · click to open</div>`);
     for (const s of read) el.appendChild(sourceButton(s, "The answer used this part", true));
   } else if (seen.length) {
     el.insertAdjacentHTML("beforeend", `<div class="label">It searched, but didn't open any of these · click to read them</div>`);
-    for (const s of seen.slice(0, 5)) el.appendChild(sourceButton(s, "This matched the search", true));
+    addResultGroups(el, shown, true);
   } else if (state?.library) {
     el.insertAdjacentHTML("beforeend", `<div class="memory-note">This answer came from what the AI already knows, not the library,
       so there's no source to check. Ask “look that up” to get one.</div>`);
@@ -1011,14 +1036,15 @@ function showSources(el, ev) {
     el.insertAdjacentHTML("beforeend", `<div class="memory-note">No library installed yet, so this answer came from what the AI
       already knows, with no source to check.</div>`);
   }
-  const rest = read.length ? seen : seen.slice(5);
+  const rest = seen.filter((s) => !shown.includes(s));
   if (rest.length) {
     const more = document.createElement("details");
     more.className = "more";
     more.innerHTML = `<summary>Other search results (${rest.length})</summary>`;
     const wrap = document.createElement("div");
     wrap.className = "sources";
-    for (const s of rest.slice(0, 15)) wrap.appendChild(sourceButton(s, "This matched the search", false));
+    const top = (how) => rest.filter((s) => (s.how === "meaning") === (how === "meaning")).slice(0, 15);
+    addResultGroups(wrap, [...top("words"), ...top("meaning")], false);
     more.appendChild(wrap);
     el.appendChild(more);
   }
@@ -1132,19 +1158,140 @@ async function openArticle(id, how = "This matched the search", opener = null) {
   if (opener) $("doc-title").focus({ preventScroll: true });
 }
 
+// ---------- the topic map (library/graph.py): a topic's page, from the same data explore_topic gives the AI ----------
+function topicButton(ev, prefix = "") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "linklike";
+  b.textContent = prefix + ev.name + (ev.with ? ` and ${ev.with}` : "");
+  b.onclick = () => openTopic(ev.name, b, ev.with || "");
+  return b;
+}
+
+const topicChips = (topics) => topics.length ? `<div class="topic-chips"><span class="meta">Topics:</span>
+  ${topics.map((t) => `<button type="button" class="chip" data-topic="${esc(t.name)}">${esc(t.name)}</button>`).join("")}</div>` : "";
+
+function wireTopicLinks(root) {
+  for (const el of root.querySelectorAll("[data-topic]")) el.onclick = () => openTopic(el.dataset.topic, el);
+  for (const el of root.querySelectorAll("[data-passage]")) {
+    el.onclick = () => openArticle(+el.dataset.passage, el.dataset.how || "The topic map pointed here", el);
+  }
+}
+
+async function openTopic(name, opener = null, other = "") {
+  const request = ++readerRequest;
+  showReader(opener);
+  els.readerBody.innerHTML = `<p class="meta">Opening…</p>`;
+  let data = {};
+  try {
+    data = await (await api(`/api/topic?name=${encodeURIComponent(name)}&with=${encodeURIComponent(other)}`)).json();
+  } catch { /* below */ }
+  if (request !== readerRequest) return;
+  if (!data.explore) {
+    els.readerBody.innerHTML = `<p class="meta">${data.status === "on" ? `No topic called “${esc(name)}”.`
+      : "This library has no topic map yet."}</p>`;
+    return;
+  }
+  const ex = data.explore, t = ex.topic, info = data.passages || {};
+  const where = (pid) => info[pid] ? `${info[pid].title} · ${info[pid].source}` : "";
+  const evidence = (i) => i.evidence ? `<button type="button" class="linklike ev" data-passage="${i.evidence}"
+    data-how="${esc(i.how === "infobox" ? "The topic map read this from the infobox" : `Listed under “${i.section || ""}”`)}"
+    title="${esc(where(i.evidence))}">where</button>` : "";
+  let html = `<div class="doc-head"><h2 id="doc-title" tabindex="-1">${esc(t.name)}</h2>
+    <div class="src-line">${esc((t.kind || "Topic").toLowerCase())}${t.passage_id ? ` · <button type="button" class="linklike inline"
+      data-passage="${t.passage_id}" data-how="The topic's main article">main article: ${esc(where(t.passage_id) || t.name)}</button>` : ""}
+      · <button type="button" class="linklike inline" data-map="${esc(new URLSearchParams(ex.with
+        ? { mode: "connect", a: t.name, b: ex.with.topic.name } : { mode: "topic", name: t.name }))}">see it on the topic map</button></div></div>`;
+  for (const g of ex.groups) {
+    html += `<h3 class="r-section">${esc(g.heading)}</h3><ul class="topic-items">${g.items.map((i) =>
+      `<li><button type="button" class="chip" data-topic="${esc(i.name)}">${esc(i.name)}</button> ${evidence(i)}</li>`).join("")}</ul>`;
+  }
+  if (ex.with) {
+    const w = ex.with;
+    html += `<h3 class="r-section">How ${esc(t.name)} and ${esc(w.topic.name)} connect</h3>`;
+    html += w.direct.length ? `<ul class="topic-items">${w.direct.map((d) => `<li>${esc(d.rel.toLowerCase().replaceAll("_", " "))}
+      ${evidence(d)}</li>`).join("")}</ul>` : "";
+    html += w.via.length ? `<p class="meta">Through: ${w.via.map((v) => `<button type="button" class="chip" data-topic="${esc(v.name)}">${esc(v.name)}</button>`).join(" ")}</p>` : "";
+    html += w.both.map((p) => `<button type="button" class="linklike" data-passage="${p}" data-how="This names both">${esc(where(p))}</button>`).join("");
+  }
+  if (ex.related.length) html += `<h3 class="r-section">Related topics</h3>${topicChips(ex.related).replace('<span class="meta">Topics:</span>', "")}`;
+  const seen = new Set(), mentions = [];
+  for (const p of ex.mentions) {
+    const w = where(p);
+    if (w && !seen.has(info[p].title)) { seen.add(info[p].title); mentions.push(p); }
+  }
+  if (mentions.length) {
+    html += `<h3 class="r-section">Also mentioned in</h3>` + mentions.slice(0, 12).map((p) =>
+      `<button type="button" class="linklike" data-passage="${p}" data-how="This mentions ${esc(t.name)}">${esc(where(p))}</button>`).join("");
+  }
+  html += `<p class="meta topic-note">From the articles' own infoboxes, headings and links, not checked by a person: open “where” to read the passage.</p>`;
+  els.readerBody.innerHTML = html;
+  wireTopicLinks(els.readerBody);
+  for (const b of els.readerBody.querySelectorAll("[data-map]")) b.onclick = () => openMap(b.dataset.map);
+  els.readerBody.scrollTop = 0;
+  if (opener) $("doc-title").focus({ preventScroll: true });
+}
+
+// The Topic map page (map.html): a window of its own in the app, a new tab in a browser.
+async function openMap(params = "") {
+  const path = `/map${params ? `?${params}` : ""}`;
+  try {
+    const resp = await api("/api/window", { method: "POST", body: JSON.stringify({ path, title: "Topic map" }) });
+    if ((await resp.json()).opened) return;
+  } catch (e) { if (e instanceof StaleTab) return; }
+  window.open(path, "_blank");
+}
+
+const resultsHtml = (list, how) => list.map((r) => `<button type="button" class="result" data-id="${r.id}" data-how="${how}">
+  <span class="r-title">${esc(r.title)}</span><span class="r-src">${esc(r.source)}${r.official ? ' <span class="official" title="Published by a government or health agency. They do not endorse this app.">Official</span>' : ""}</span>
+  <span class="r-snip">${esc(r.snippet)}</span></button>`).join("");
+
+// A line under the results when search by meaning is set up here but not working, with a way to fix it if there is one.
+// Nothing when this computer or library can't have it (Windows for now, a library without its files).
+function meaningNote(status, why) {
+  if (status === "no-model") {
+    return `<p class="meta meaning-off">Search by meaning needs its ${state?.meaning?.mb || 378} MB model.
+      <button type="button" class="linklike" id="get-meaning">Download it</button></p>`;
+  }
+  if (["ollama-off", "model-changed", "mismatch", "error"].includes(status)) {
+    return `<p class="meta meaning-off">${esc(why || "Search by meaning didn't work this time.")} These are keyword results only.</p>`;
+  }
+  return "";
+}
+
 async function searchLibrary(q) {
   const request = ++readerRequest;
   showReader(els.search);
   els.readerBody.innerHTML = `<p class="meta">Searching…</p>`;
-  let results = [];
-  try { results = (await (await api(`/api/search?q=${encodeURIComponent(q)}`)).json()).results; } catch { /* below */ }
+  let data = {};
+  try { data = await (await api(`/api/search?q=${encodeURIComponent(q)}`)).json(); } catch { /* below */ }
   if (request !== readerRequest) return;
-  els.readerBody.innerHTML = results.length
-    ? `<p class="meta">${results.length} results for “${esc(q)}”</p>` + results.map((r) => `<button type="button" class="result" data-id="${r.id}">
-        <span class="r-title">${esc(r.title)}</span><span class="r-src">${esc(r.source)}${r.official ? ' <span class="official" title="Published by a government or health agency. They do not endorse this app.">Official</span>' : ""}</span>
-        <span class="r-snip">${esc(r.snippet)}</span></button>`).join("")
-    : `<p class="meta">Nothing found for “${esc(q)}”. Try fewer or different words.</p>`;
-  for (const el of els.readerBody.querySelectorAll(".result")) el.onclick = () => openArticle(+el.dataset.id, "This matched your search", el);
+  const words = data.results || [], related = data.related || [];
+  if (data.meaning === "on" || related.length) {  // two sections
+    els.readerBody.innerHTML = `<p class="meta">Results for “${esc(q)}”</p>`
+      + `<h3 class="r-section">Matching words · ${words.length}</h3>`
+      + (words.length ? resultsHtml(words, "words") : `<p class="meta">No articles use these words. Try fewer or different words.</p>`)
+      + `<h3 class="r-section">Related by meaning · ${related.length}</h3>`
+      + (related.length ? resultsHtml(related, "meaning") : `<p class="meta">Nothing else came close in meaning.</p>`);
+  } else {
+    els.readerBody.innerHTML = (words.length
+      ? `<p class="meta">${words.length} results for “${esc(q)}”</p>` + resultsHtml(words, "words")
+      : `<p class="meta">Nothing found for “${esc(q)}”. Try fewer or different words.</p>`) + meaningNote(data.meaning, data.why);
+  }
+  if (data.topics?.length) els.readerBody.insertAdjacentHTML("afterbegin", topicChips(data.topics));
+  wireTopicLinks(els.readerBody);
+  for (const el of els.readerBody.querySelectorAll(".result")) {
+    el.onclick = () => openArticle(+el.dataset.id, el.dataset.how === "meaning" ? "This is related to your search by meaning"
+      : "This matched your search", el);
+  }
+  const get = $("get-meaning");
+  if (get) {
+    get.onclick = async () => {
+      get.disabled = true;
+      await startModelDownload({ model: state?.meaning?.model || "embeddinggemma-2:270m", name: "Search by meaning" });
+      get.replaceWith("Downloading. It turns on when the download finishes.");
+    };
+  }
 }
 
 // ---------- wiring ----------
@@ -1293,6 +1440,7 @@ async function removeFile(name, btn) {
 }
 
 $("files-btn").onclick = openFiles;
+$("map-btn").onclick = () => openMap();
 $("close-files").onclick = () => filesDialog.close();
 filesDialog.onclick = (e) => { if (e.target === filesDialog) filesDialog.close(); };
 filesDialog.addEventListener("close", () => clearTimeout(filesTimer));

@@ -95,15 +95,51 @@ class Combined:
     def search(self, query, topic=None, limit=8):
         """Their files first when a passage has most of the query's words, then the library, then their weaker matches.
         (Scores from a handful of files and from a million articles can't be compared directly.)"""
-        mine = self.mine.search(query, limit=limit, scores=True) if self.mine else []  # any topic: they're theirs
         main = self.main.search(query, topic=topic, limit=limit) if self.main else []
+        return self._with_mine(query, main, limit)
+
+    def _mine(self, query, limit):
+        """(strong, weak) results from their files: strong when a passage has most of the query's words."""
+        mine = self.mine.search(query, limit=limit, scores=True) if self.mine else []  # any topic: they're theirs
         need = max(1, round(len(query_words(query)) * 0.6))
         strong = [r for r in mine if r["matched"] >= need][:3]
         weak = [r for r in mine if r not in strong]
         for r in mine:
             r["id"] += ID_OFFSET
             del r["score"], r["matched"]
+        return strong, weak
+
+    def _with_mine(self, query, main, limit):
+        strong, weak = self._mine(query, limit)
         return (strong + main + weak)[:limit]
+
+    def search_both(self, query, topic=None, limit=8):
+        """Keyword results (their files placed as in search) and the library's results by meaning (their files have
+        no vectors yet)."""
+        strong, weak = self._mine(query, limit)
+        if self.main:  # as many library keyword results as fit after their strong ones, so none drop out of both lists
+            both = self.main.search_both(query, topic=topic, limit=limit, words=limit - len(strong))
+        else:
+            both = {"words": [], "meaning": [], "meaning_status": "no-vectors"}
+        return {**both, "words": (strong + both["words"] + weak)[:limit]}
+
+    def hybrid(self, question, limit=4):
+        """Keyword and meaning results fused into one list (Library.hybrid), with their files placed as in search."""
+        main = self.main.hybrid(question, limit=limit) if self.main else []
+        return self._with_mine(question, main, limit)
+
+    def meaning_status(self):
+        return self.main.meaning_status() if self.main else "no-vectors"
+
+    # The topic map is the library's: their files have no topics yet, so their passages are left out.
+    def graph(self):
+        return self.main.graph() if self.main else (None, "no-graph")
+
+    def passage_info(self, pids):
+        return self.main.passage_info([p for p in pids if p < ID_OFFSET]) if self.main else {}
+
+    def doc_ids(self, pids):
+        return self.main.doc_ids([p for p in pids if p < ID_OFFSET]) if self.main else {}
 
     def read(self, passage_id, max_chars=5000):
         part, pid = self._part(passage_id)

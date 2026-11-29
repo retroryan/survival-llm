@@ -11,6 +11,33 @@ export POD_IP=<IP> POD_PORT=<PORT>
 alias pod='ssh -p $POD_PORT root@$POD_IP'
 ```
 
+### Getting into the pod
+
+`pod` isn't a program. It's a shortcut (a shell alias) for `ssh -p $POD_PORT root@$POD_IP`, set by the lines above.
+It exists only in the terminal window where you ran them, so run them again in a new window. Or skip it and type the
+ssh command itself, from any Mac terminal:
+
+```sh
+ssh root@<IP> -p <PORT>
+```
+
+No password: it uses your SSH key (step 2). The first time, ssh asks whether to trust the pod's host key; answer
+`yes`. When the prompt changes to something like `root@d608641958f7:~#`, you're on the pod, and everything you type
+runs there, not on the Mac. The Python environment turns on by itself at login (step 4 adds it to `~/.bashrc`).
+
+`pod '<command>'` runs one command on the pod and comes back, e.g. `pod nvidia-smi`.
+
+Long jobs run inside **tmux**, so they keep going when the connection drops or the laptop sleeps:
+
+| To | Type |
+|---|---|
+| Start a session (on the pod) | `tmux new -s embed` |
+| Leave it running | `Ctrl-b`, let go, then `d` |
+| Go back in (after ssh-ing in again) | `tmux attach -t embed` |
+| Leave the pod, back to the Mac | `exit`, or `Ctrl-d` |
+
+Leave tmux with `Ctrl-b d` first. `exit` or `Ctrl-d` typed *inside* tmux closes that session and stops the job in it.
+
 ---
 
 ## 1. Export on the Mac (~20 min, free)
@@ -53,7 +80,8 @@ export again.
 ## 3. Rent the pod (~5 min)
 
 **Pods → Deploy:**
-- **Community Cloud**, GPU **RTX 4090** (24 GB), about $0.34/hr. **On-Demand**, not Spot: an interruption during the
+- **Community Cloud**, GPU **RTX 4090** (24 GB), about $0.34/hr. If Community has none, **Secure Cloud** 4090 is
+  about $0.89/hr (used on 2026-11-27, when Community had none). **On-Demand**, not Spot: an interruption during the
   test costs more evening than spot saves in cents.
 - Template: **Runpod PyTorch** (any recent CUDA 12 one).
 - **Edit Template**: Container Disk **30 GB**, Volume Disk **60 GB** (mounted at `/workspace`). Keep TCP port 22
@@ -69,7 +97,7 @@ Billing runs from now until you **terminate** the pod (step 10).
 ```sh
 pod   # from the Mac; the rest of this step runs on the pod
 apt-get update -qq && apt-get install -y -qq rsync tmux
-pip install -q uv
+command -v uv || pip install -q --break-system-packages uv   # the Runpod PyTorch image already has uv
 uv venv /workspace/venv -p 3.12
 source /workspace/venv/bin/activate
 uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
@@ -101,7 +129,7 @@ On the pod, inside tmux, so a dropped connection doesn't stop it:
 
 ```sh
 tmux new -s embed
-cd /workspace/cloud && python cloud_embed.py run --group test
+cd /workspace/cloud && python cloud_embed.py run --group test 2>&1 | tee -a test.log
 ```
 
 Check the first lines:
@@ -110,8 +138,10 @@ Check the first lines:
   The Mac trial showed both (`first [2, …]`, `last […, 1]`). The eval below decides whether that matches the Mac.
 - per shard: `test_000: 100,000 in … s (…/s); … left, about … h; GPU memory peak … GB`
 
-**Speed and batch size.** If the peak is well under 20 GB, try a bigger batch on the full run (`--batch 512`). It
-can be faster. If it ever runs out of memory, use `--batch 128`. A shard that didn't finish just runs again.
+**Speed and batch size.** Batches are sized by tokens (`--tokens`, default 65,536 = passages × the longest one in
+the batch), so long passages get small batches. A batch that still runs out of memory is split in half and retried.
+Measured on the Secure 4090 (2026-11-27): about 360 passages/s on typical passages, peak 8.7 GB, and a bigger budget
+isn't faster (the model's fp32 norm steps are the limit, not memory). A shard that didn't finish just runs again.
 
 Detach with `Ctrl-b d`; reattach with `tmux attach -t embed`.
 
@@ -140,13 +170,13 @@ prints:
 
 Note what failed, terminate the pod (step 10) and fix it at leisure. A pod is cheap to rent again.
 
-## 7. The full run (overnight, ~6–12 h, ~$2–4)
+## 7. The full run (~14 h at 360/s, ~$12.50 on a Secure 4090)
 
 On the pod, in tmux:
 
 ```sh
 tmux attach -t embed   # or: tmux new -s embed
-cd /workspace/cloud && python cloud_embed.py run --group shard --batch 256 2>&1 | tee -a run.log   # batch: step 6
+cd /workspace/cloud && python cloud_embed.py run --group shard 2>&1 | tee -a run.log
 ```
 
 Detach (`Ctrl-b d`) and close the laptop if you like; the pod runs on. To check it later:
@@ -196,7 +226,7 @@ are sane:
 uv venv /tmp/st-venv -p 3.12
 VIRTUAL_ENV=/tmp/st-venv uv pip install torch torchvision "sentence-transformers>=6.1" "transformers>=5.19" pillow numpy
 .venv/bin/python library/cloud_embed.py export --dir /tmp/cloud-trial --limit 200000 --shard-size 50000
-/tmp/st-venv/bin/python library/cloud_embed.py run --dir /tmp/cloud-trial --group test --device mps --batch 64
+/tmp/st-venv/bin/python library/cloud_embed.py run --dir /tmp/cloud-trial --group test --device mps --tokens 16384
 ```
 
 ## When something goes wrong
@@ -206,7 +236,7 @@ VIRTUAL_ENV=/tmp/st-venv uv pip install torch torchvision "sentence-transformers
 | `ssh: connection refused` | Pod still starting, or you used the `ssh.runpod.io` line. Use **SSH over exposed TCP**. |
 | `rsync: command not found` on the pod | `apt-get install -y rsync` (step 4) |
 | `torch.cuda.is_available()` is False | The CUDA index in step 4 is newer than the driver: use the one `nvidia-smi` supports |
-| `CUDA out of memory` | `--batch 128`, run again |
+| `CUDA out of memory` (not just a split note) | `--tokens 32768`, run again |
 | `the model returned NaN` | Check the `dtype` line at the start: it must be bfloat16. A smaller batch won't fix it |
 | `verify`: `ids differ from the export's` | The library was rebuilt after export: export, upload and run again |
 | Pod disappeared (Community host went away) | Rent a new one, steps 3–5, then 7: finished shards you downloaded can be uploaded too (`rsync` `out/` up) |

@@ -45,8 +45,10 @@ How to answer:
 TOOLS = [
     {"type": "function", "function": {
         "name": "search_library",
-        "description": "Keyword search over the offline library. Returns the best-matching passages, each with an id "
-                       "for read_article. Use a few specific keywords, not a full sentence.",
+        "description": "Search the offline library, by keywords and (where it can) by meaning. Returns the "
+                       "best-matching passages, each with an id for read_article: passages that match the words "
+                       "first, then passages related by meaning, which may use other words. Use a few specific "
+                       "keywords, not a full sentence.",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string", "description": "Keywords, e.g. 'generator carbon monoxide garage'"},
             "topic": {"type": "string", "enum": ["any", *TOPICS],
@@ -66,6 +68,36 @@ TOOLS = [
             "id": {"type": "integer", "description": "The id from search_library or read_article"}},
             "required": ["id"]}}},
 ]
+
+# Offered only when the library has a topic map (library/graph.py, relate.md).
+EXPLORE_TOOL = {"type": "function", "function": {
+    "name": "explore_topic",
+    "description": "Look up a topic (a condition, medicine, plant, hazard, tool...) in the library's topic map: "
+                   "its symptoms, causes, treatments, side effects, what not to combine it with, related topics, "
+                   "and passages that mention it, each with an id for read_article. With 'with', how two topics "
+                   "connect (e.g. a medicine and a condition). Use a topic's name, not a question.",
+    "parameters": {"type": "object", "properties": {
+        "name": {"type": "string", "description": "A topic name, e.g. 'hypothermia' or 'ibuprofen'"},
+        "with": {"type": "string", "description": "Optional: a second topic, to see how the two connect"}},
+        "required": ["name"]}}}
+TOPICS_PROMPT = (" To see how a topic connects (symptoms, treatments, what not to take together), use explore_topic; "
+                 "read a passage it lists before relying on it.")
+SEARCH_TOPICS = 6  # topics named under search_library's results
+
+
+def graph_of(library):
+    """The library's topic map, or None (no map, a stand-in library, or it didn't open)."""
+    if not hasattr(library, "graph"):
+        return None
+    try:
+        return library.graph()[0]
+    except Exception:  # noqa: BLE001 - a damaged map: the app works without topics
+        return None
+
+
+def tools_for(library):
+    return TOOLS + [EXPLORE_TOOL] if graph_of(library) else TOOLS
+
 
 # Qwen drafts an answer before it searches when its reasoning is fully off, so with Reasoning off it still gets a brief
 # think (held to the short limit); Qwen's highest effort goes with the long and unlimited settings.
@@ -130,7 +162,8 @@ def system_prompt(library, tools=True):
         personal = (' Results from "Your files" are documents the person added themselves, such as manuals for their '
                     "own equipment, their medicines or their plans; when one is relevant, it beats general advice."
                     if getattr(library, "has_personal", False) else "")
-        return BASE_PROMPT + LIBRARY_PROMPT.format(labels=labels, personal=personal) + RULES.format(
+        topics = TOPICS_PROMPT if graph_of(library) else ""
+        return BASE_PROMPT + LIBRARY_PROMPT.format(labels=labels, personal=personal) + topics + RULES.format(
             search_rule="Before answering any factual, medical, safety or how-to question, search the library, even "
                         "if you think you know the answer, so the person can check where it came from. Try a second "
                         "wording if the first misses, read the most relevant result, and base your answer on it. If "
@@ -151,6 +184,7 @@ def system_prompt(library, tools=True):
 
 
 BAD_ID = "The id must be a number from search_library."
+SEARCH_EACH = 8  # search_library results by keyword, and as many again by meaning
 NO_PASSAGE = "No passage with that id."
 # Models sometimes open an id they never saw (Lightning opened "How to Be an Organized Artist" that way, then cited it).
 UNSEEN_ID = "No search result has that id. Use an id from your search_library results, or answer from what you have."
@@ -194,12 +228,29 @@ def run_tool(library, name, args):
     """Run one tool call. Returns (text for the model, event for the screen or None)."""
     if name == "search_library":
         query, topic = str(args.get("query", "")), args.get("topic") or "any"
-        hits = library.search(query, topic=topic)
-        event = {"type": "search", "query": query, "topic": topic,
-                 "results": [{k: h[k] for k in ("id", "title", "source", "official")} for h in hits]}
-        if not hits:
+        if hasattr(library, "search_both"):
+            both = library.search_both(query, topic=topic, limit=SEARCH_EACH)
+        else:  # a stand-in library (tests)
+            both = {"words": library.search(query, topic=topic), "meaning": [], "meaning_status": "off"}
+        words, meaning = both["words"], both["meaning"]
+        event = {"type": "search", "query": query, "topic": topic, "meaning_status": both["meaning_status"],
+                 "results": [{**{k: h[k] for k in ("id", "title", "source", "official")}, "how": how}
+                             for how, hits in (("words", words), ("meaning", meaning)) for h in hits]}
+        if not words and not meaning:
             return "No results. Try different or fewer keywords.", event
-        return "\n\n".join(f"[id {h['id']}] {h['title']} ({h['source']})\n{h['snippet']}" for h in hits), event
+        listed = lambda hits: "\n\n".join(f"[id {h['id']}] {h['title']} ({h['source']})\n{h['snippet']}"  # noqa: E731
+                                           for h in hits) or "(none)"
+        topics = result_topics(library, words + meaning)
+        if topics:
+            event["topics"] = topics
+        topic_line = ("\n\nTopics in these results (explore_topic for more): " + ", ".join(t["name"] for t in topics)
+                      if topics else "")
+        if both["meaning_status"] != "on":  # keywords only, as before meaning search
+            return listed(words) + topic_line, event
+        return (f"Matching words:\n{listed(words)}\n\nRelated by meaning (may not use your words):\n{listed(meaning)}"
+                + topic_line), event
+    if name == "explore_topic":
+        return explore_topic(library, str(args.get("name") or "").strip(), str(args.get("with") or "").strip())
     if name in ("read_article", "show_article"):
         try:
             pid = int(args.get("id", 0))
@@ -217,6 +268,54 @@ def run_tool(library, name, args):
     return f"Unknown tool {name}", None
 
 
+NO_TOPIC_MAP = "This library has no topic map. Use search_library."
+
+
+def explore_topic(library, name, other=""):
+    """(text for the model, event): what the topic map has on a topic, and how it connects to another."""
+    g = graph_of(library)
+    if not g:
+        return NO_TOPIC_MAP, None
+    if not name:
+        return "Give a topic name, e.g. explore_topic(name='hypothermia').", None
+    from library.search import graph_module
+    graph = graph_module()
+    found = g.resolve(name)
+    if not found:
+        return f"No topic called \"{name}\" in the topic map. Try another name, or search_library.", None
+    t = found[0]
+    with_t = g.resolve(other)[:1] if other else []
+    ex = g.explore(t["id"], with_tid=with_t[0]["id"] if with_t else None)
+    text = graph.describe(ex, library.passage_info)
+    if other and not with_t:
+        text += f"\n\nNo topic called \"{other}\" in the topic map."
+    if len(found) > 1:
+        text += "\nOther topics by that name: " + ", ".join(f["name"] for f in found[1:4])
+    event = {"type": "topic", "id": t["id"], "name": t["name"], "kind": t["kind"],
+             "with": with_t[0]["name"] if with_t else None}
+    return text, event
+
+
+def result_topics(library, hits):
+    """The topics the result articles are about, most common first: [{"id", "name"}]."""
+    g = graph_of(library)
+    if not g or not hits:
+        return []
+    try:
+        docs = library.doc_ids([h["id"] for h in hits])
+        count, order = {}, []
+        for h in hits:
+            for rank, tid in enumerate(g.doc_topics([docs.get(h["id"], -1)]).get(docs.get(h["id"], -1), [])[:3]):
+                if tid not in count:
+                    order.append(tid)
+                count[tid] = count.get(tid, 0) + (3 - rank)
+        best = sorted(order, key=lambda x: -count[x])[:SEARCH_TOPICS]
+        names = g.names(best)
+        return [{"id": x, "name": names[x][0]} for x in best if x in names]
+    except Exception:  # noqa: BLE001 - topics are extra: search results still go out
+        return []
+
+
 def _stream(model, messages, tools, think, options):
     body = {"model": model, "messages": messages, "stream": True, "keep_alive": "15m", "options": options}
     if tools:
@@ -228,10 +327,16 @@ def _stream(model, messages, tools, think, options):
             yield json.loads(line)
 
 
+def _question_search(library, question, limit=4):
+    """The best passages for a question in the person's own words: keyword and meaning results fused, where meaning
+    search works (semantic_test.py: 0.70 against keywords' 0.52 on their questions)."""
+    return library.hybrid(question, limit=limit) if hasattr(library, "hybrid") else library.search(question, limit=limit)
+
+
 def attach_excerpts(library, messages):
     """For models without tool support: put the top library passages into the question itself."""
     question = messages[-1]["content"]
-    hits = library.search(question, limit=4)
+    hits = _question_search(library, question)
     blocks = []
     for h in hits:
         doc = library.read(h["id"], max_chars=2500)
@@ -314,7 +419,7 @@ def chat_events(model, library, messages, reasoning="off", caps=None, length="no
     to, memory_check and memory events from a short step after the answer."""
     caps = capabilities(model) if caps is None else caps
     can_call = "tools" in caps
-    tools = TOOLS if (library and can_call) else None
+    tools = tools_for(library) if (library and can_call) else None
     question = messages[-1]["content"]
     think = think_setting(model, caps, reasoning)
     limit = LENGTH_LIMITS.get(length, LENGTH_LIMITS["normal"])
@@ -414,7 +519,8 @@ def chat_events(model, library, messages, reasoning="off", caps=None, length="no
                 if event["type"] in ("read", "show"):
                     sources.setdefault(event["id"], {k: event.get(k) for k in ("title", "source", "official")})
                 for hit in event.get("results", []):
-                    seen.setdefault(hit["id"], {k: hit.get(k) for k in ("title", "source", "official")})
+                    seen.setdefault(hit["id"], {k: hit.get(k) for k in ("title", "source", "official", "how")
+                                                if k != "how" or k in hit})
                 yield event
             messages.append({"role": "tool", "tool_name": fn.get("name"), "content": result})
         round_no += 1
@@ -499,7 +605,7 @@ def _rescue(model, library, messages, question, sources, seen, options):
     read event for each passage it is given; returns {"text", "tokens", "seconds", "cut_off"}, or None with nothing to
     give it."""
     picks = list(sources) + [pid for pid in seen if pid not in sources]
-    picks = picks or [h["id"] for h in library.search(question, limit=4)]
+    picks = picks or [h["id"] for h in _question_search(library, question)]
     blocks = []
     for pid in picks:
         doc = library.read(pid, max_chars=2500)

@@ -40,8 +40,9 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from core import HOST, capabilities, chat_events, installed_models, system_prompt, trim  # noqa: E402
-from library import myfiles, search  # noqa: E402
+from core import (HOST, capabilities, chat_events, explore_topic, installed_models, result_topics,  # noqa: E402
+                  system_prompt, trim)
+from library import graph, graph_viz, myfiles, search, vectors  # noqa: E402
 from memory import MAX_CHARS as MEMORY_MAX, Memory, parse as parse_notes, prompt_section, size as notes_size  # noqa: E402
 from library.search import DB_PATH, LIB, TOPICS, Library  # noqa: E402
 
@@ -245,6 +246,122 @@ def library():
     return local.lib
 
 
+def meaning_report():
+    """Whether search by meaning works, for the app: {"status": "on" or why not, "why": a sentence, "model", "mb",
+    "downloadable": True when only its model is missing}. Without a library, or one with no vectors, it's
+    {"status": "no-vectors"}. The first call checks the vectors against the library, which takes a few seconds, so
+    it's left to warm_meaning (below) and reads "checking" until then."""
+    lib = library()
+    folder = lib and lib.main and os.path.dirname(os.path.abspath(lib.main.path))
+    status = "no-vectors" if not folder else "checking" if not vectors.checked(folder) else lib.meaning_status()
+    return {"status": status, "why": vectors.WHY.get(status, ""), "model": vectors.MODEL, "mb": vectors.MODEL_MB,
+            "downloadable": status == "no-model"}
+
+
+def graph_report():
+    """Whether the library has a topic map: {"status": "on" or why not, "why", and its counts when on}."""
+    lib = library()
+    try:
+        g, status = lib.graph() if lib else (None, "no-graph")
+    except Exception:  # noqa: BLE001 - the app works without topics
+        g, status = None, "error"
+    return {"status": status, "why": graph.WHY.get(status, ""), **(g.status() if g else {})}
+
+
+def _graph():
+    lib = library()
+    try:
+        return lib.graph()[0] if lib else None
+    except Exception:  # noqa: BLE001 - the app works without topics
+        return None
+
+
+def topic_report(name, other=""):
+    """The topic map's view of a topic for the topic page: what explore_topic gives the AI, and the structure."""
+    lib = library()
+    g = _graph()
+    if not g:
+        return {"status": graph_report()["status"], "found": []}
+    found = g.resolve(name) if name else []
+    if not found:
+        return {"status": "on", "found": []}
+    with_t = g.resolve(other)[:1] if other else []
+    ex = g.explore(found[0]["id"], with_tid=with_t[0]["id"] if with_t else None)
+    w = ex.get("with") or {}
+    pids = {i["evidence"] for grp in ex["groups"] for i in grp["items"] if i.get("evidence")}
+    pids |= set(ex["mentions"]) | set(w.get("both", [])) | {d["evidence"] for d in w.get("direct", [])}
+    pids.add(ex["topic"].get("passage_id"))
+    info = lib.passage_info(sorted(p for p in pids if p))
+    return {"status": "on", "found": found, "explore": ex,
+            "passages": {str(k): {"title": v[0], "source": v[1]} for k, v in info.items()},
+            "text": explore_topic(lib, name, other)[0]}
+
+
+def graph_page(what, query):
+    """(code, body) for /api/graph/<what>: options, view (the picture's HTML for a mode) or expand (a node's
+    neighbours to add to it)."""
+    g = _graph()
+    if not g or not graph_viz.available():
+        return 200, {"status": "no-viz" if g else graph_report()["status"],
+                     "why": "This copy of the app can't draw the topic map." if g else graph_report()["why"]}
+    split = lambda key: [x for x in query.get(key, "").split(",") if x]  # noqa: E731
+    if what == "options":
+        return 200, {"status": "on", **graph_viz.options(g), **g.status()}
+    if what == "expand":
+        try:
+            tid = int(query.get("id", ""))
+        except ValueError:
+            return 400, {"error": "bad id"}
+        if not g.topic(tid):
+            return 404, {"error": "no such topic"}
+        have = [int(x) for x in query.get("have", "").split(",")[:2000] if x.isdigit()]
+        return 200, graph_viz.as_json(*graph_viz.expand(g, tid, have=have))
+    if what != "view":
+        return 404, {"error": "not found"}
+    mode = query.get("mode", "topic")
+    picked = []
+    if mode == "slice":
+        nodes, rels = graph_viz.slice_view(g, split("kinds"), split("sources"), split("relations"))
+    else:
+        names = [query.get("name", "")] if mode == "topic" else [query.get("a", ""), query.get("b", "")]
+        for name in names:
+            found = g.resolve(name) if name.strip() else []
+            if not found:
+                return 200, {"status": "on", "missing": name}
+            picked.append(found[0])
+        if mode == "topic":
+            nodes, rels = graph_viz.neighbourhood(g, picked[0]["id"], hops=2 if query.get("hops") == "2" else 1)
+        else:
+            nodes, rels = graph_viz.connect(g, picked[0]["id"], picked[1]["id"])
+    if not nodes:
+        return 200, {"status": "on", "empty": True, "topics": picked}
+    return 200, {"status": "on", "topics": picked, "nodes": len(nodes), "relationships": len(rels),
+                 "html": graph_viz.render(nodes, rels, big=len(nodes) > 600)}
+
+
+def open_page_window(path, title):
+    """Open one of the app's own pages (only those) in a new window of the app; False in a browser."""
+    if not windows or not re.fullmatch(r"/map(\?[\w%&=.,+-]*)?", path):
+        return False
+    try:
+        import webview
+        webview.create_window(f"Survival LLM: {title}", f"http://127.0.0.1:{PORT}{path}", width=1200, height=820,
+                              min_size=(520, 420), text_select=True)
+        return True
+    except Exception:  # noqa: BLE001 - the page opens a tab instead
+        return False
+
+
+def warm_meaning():
+    """Check the library's vectors (and map them) in the background, so the first search doesn't wait for it."""
+    try:
+        lib = library()
+        if lib and lib.main:
+            lib.main.meaning_status()
+    except Exception:  # noqa: BLE001 - keyword search works without it
+        pass
+
+
 def sync_my_files():
     """Bring the index of their files up to date with the folder; if it changed, open chats see it from the next
     question (the instructions list what the AI can search)."""
@@ -397,6 +514,8 @@ def machine_catalog(installed):
 
 
 def friendly_name(model):
+    if model == vectors.MODEL:
+        return "Search by meaning"
     entry = catalog_entry(model) if model else None
     return entry["name"] if entry else model
 
@@ -729,6 +848,8 @@ def pull_worker(key, model):
                 _update(key, status="downloading", completed=sum(c for c, _ in layers.values()),
                         total=sum(t for _, t in layers.values()))
     caps_cache.pop(model, None)
+    if model == vectors.MODEL:
+        vectors.model_changed()  # search by meaning can start now
     if HIDDEN["models"] is not None:
         HIDDEN["models"].discard(model.removesuffix(":latest"))
         try:
@@ -902,6 +1023,8 @@ def library_worker(key, pack_id):
     shutil.rmtree(old, ignore_errors=True)
     with lib_lock:  # close every open copy first: Windows won't rename a folder with open files in it
         lib_version[0] += 1
+        vectors.forget()
+        graph.forget()
         for lib in list(open_libs):
             try:
                 lib.db.close()
@@ -918,9 +1041,12 @@ def library_worker(key, pack_id):
                 os.rename(old, LIB)
             raise RuntimeError("Couldn't swap in the new library. Close any window showing the library folder, "
                                "then try again.") from None
+        vectors.forget()
+        graph.forget()  # again: a chat still running on the old library may have looked meanwhile
         lib_version[0] += 1
     shutil.rmtree(old, ignore_errors=True)
     shutil.rmtree(work, ignore_errors=True)
+    threading.Thread(target=warm_meaning, daemon=True).start()
 
 
 def warm_model(model):
@@ -957,6 +1083,8 @@ def use_library_dir(path, move_from=None):
     that folder to path, while no thread has the library open."""
     global LIB, DB_PATH
     with lib_lock:
+        vectors.forget()
+        graph.forget()
         for lib in list(open_libs):  # threads reopen the library from the new place (and Windows won't move a
             try:                    # folder with open files in it)
                 lib.db.close()
@@ -972,8 +1100,11 @@ def use_library_dir(path, move_from=None):
             search.use_folder(path)
             LIB, DB_PATH = search.LIB, search.DB_PATH
         finally:
+            vectors.forget()
+            graph.forget()
             lib_version[0] += 1  # every thread reopens the library, wherever it is now
     MEMORY.set_setting("library_dir", path)
+    threading.Thread(target=warm_meaning, daemon=True).start()
 
 
 def folder_problem(folder):
@@ -990,7 +1121,9 @@ def folder_problem(folder):
 # What a library folder holds. A library switch or update replaces the library's folder, and a move deletes the old
 # one, so a folder with anything else in it (someone's photos, a build's source files) is never used as one.
 LIBRARY_FILES = {"index.sqlite", "index.sqlite-wal", "index.sqlite-shm", "index.sqlite-journal", "text", "pack.json",
-                 "SOURCES.md", ".build.lock", ".DS_Store", "Thumbs.db", "desktop.ini"}
+                 "SOURCES.md", ".build.lock", ".DS_Store", "Thumbs.db", "desktop.ini",
+                 "vectors", "vectors.partial", "vectors.old",  # search by meaning (library/vectors.py)
+                 "graph", "graph.part", "graph.old", "graph-work"}  # the topic map (library/graph.py, relate.md)
 
 
 def only_library(folder):
@@ -1635,16 +1768,16 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/ping":
             return self._send(200 if self._allowed(need_token=False) else 403, {"app": "survival-llm"})
-        if url.path == "/" or url.path.startswith("/static/"):
+        if url.path in ("/", "/map") or url.path.startswith("/static/"):
             if not self._allowed(need_token=False):
                 return self._send(403, {"error": "forbidden"})
-            name = "index.html" if url.path == "/" else os.path.basename(url.path)
+            name = {"/": "index.html", "/map": "map.html"}.get(url.path) or os.path.basename(url.path)
             path = os.path.join(STATIC, name)
             if not os.path.isfile(path):
                 return self._send(404, {"error": "not found"})
             with open(path, "rb") as f:
                 data = f.read()
-            if name == "index.html":
+            if name in ("index.html", "map.html"):
                 # Other websites cannot read this page (no CORS headers), so the token stays private.
                 data = data.replace(b"{{TOKEN}}", TOKEN.encode()).replace(b"{{PROFILE}}", PROFILE.encode())
             return self._send(200, data, MIME.get(os.path.splitext(name)[1], "application/octet-stream"))
@@ -1656,6 +1789,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/article":
             doc = library().document(int(query.get("id", 0))) if library() else None
             return self._send(200 if doc else 404, doc or {"error": "not found"})
+        if url.path.startswith("/api/graph/"):  # the Topic map page (static/map.html)
+            return self._send(*graph_page(url.path.rsplit("/", 1)[1], query))
+        if url.path == "/api/topic":  # ?name= (and &with=): the topic map's view of a topic, as the AI sees it
+            return self._send(200, topic_report(query.get("name", ""), query.get("with", "")))
         if url.path == "/api/prompt":
             return self._send(200, {"default": system_prompt(library(), True), "custom": custom_prompt()})
         if url.path == "/api/memory":
@@ -1668,10 +1805,19 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/updates":  # ?check=1: look now instead of using the last check
             check_updates(force=bool(query.get("check")))
             return self._send(200, update_report())
-        if url.path == "/api/search":
+        if url.path == "/api/search":  # results: matching words (the name older pages read); related: by meaning
             if not library():
-                return self._send(200, {"results": []})
-            return self._send(200, {"results": library().search(query.get("q", ""), topic=query.get("topic"), limit=25)})
+                return self._send(200, {"results": [], "related": [], "meaning": "no-vectors"})
+            q, topic = query.get("q", ""), query.get("topic")
+            if library().meaning_status() != "on":  # keywords only: as many as before meaning search
+                status = library().meaning_status()
+                both = {"words": library().search(q, topic=topic, limit=25), "meaning": [], "meaning_status": status}
+            else:
+                both = library().search_both(q, topic=topic, limit=15)
+            status = both["meaning_status"]
+            return self._send(200, {"results": both["words"], "related": both["meaning"], "meaning": status,
+                                    "why": vectors.WHY.get(status, ""),
+                                    "topics": result_topics(library(), both["words"] + both["meaning"])})
         return self._send(404, {"error": "not found"})
 
     def _status(self):
@@ -1711,6 +1857,7 @@ class Handler(BaseHTTPRequestHandler):
             # a library folder they picked that isn't there now: a drive that's unplugged, most likely
             "library_away": not docs and bool(search.chosen_folder("library_dir")) and not os.path.isdir(LIB),
             "my_files": {"ready": mine, "busy": myfiles.progress["busy"]},
+            "meaning": meaning_report(), "graph": graph_report(),
             "version": VERSION, "dev": DEV,
             "update": {"app": (newer_app() or {}).get("version"), "library": newer_library()},
             "machine": {"os": "macOS" if sys.platform == "darwin" else platform.system(), "ram_gb": ram_gb()},
@@ -1785,6 +1932,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/myfiles/open":
             open_folder(MY_DIR)
             return self._send(200, {"ok": True})
+        if url.path == "/api/window":  # the Topic map in a window of its own; in a browser, the page opens a tab
+            return self._send(200, {"opened": open_page_window(str(body.get("path") or ""),
+                                                               str(body.get("title") or "Topic map"))})
         if url.path == "/api/new":
             check_my_files()  # picks up files put straight into the folder
             conversations.pop(body.get("conversation"), None)
@@ -2130,6 +2280,7 @@ if __name__ == "__main__":
     print(f"{datetime.datetime.now():%Y-%m-%d %H:%M} Survival LLM {VERSION}{f' (dev: {DEV})' if DEV else ''} is running at "
           f"{url}", flush=True)  # the date tells one run's lines in app.log from the next
     check_my_files()  # files put in the folder while the app was closed
+    threading.Thread(target=warm_meaning, daemon=True).start()
     threading.Thread(target=auto_check_updates, daemon=True).start()
     if setup_plan():  # quit in the middle of the first-run downloads: carry on where they stopped
         threading.Thread(target=run_setup, daemon=True).start()

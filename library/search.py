@@ -1,9 +1,29 @@
-"""Read-only search over the offline library built by build_library.py (stdlib only)."""
+"""Read-only search over the offline library built by build_library.py: by keyword (SQLite FTS5, stdlib only), and by
+meaning where the library has vectors (library/vectors.py, which needs numpy and imports it only when it's there)."""
 import json
 import os
 import re
 import sqlite3
 import sys
+import threading
+import time
+
+try:
+    from library import vectors
+except ImportError:  # run with library/ itself on the path (semantic_test.py, cloud_embed.py)
+    import vectors
+
+
+def graph_module():
+    """library/graph.py (the topic map), imported the way this module was; None if it can't be."""
+    try:
+        from library import graph
+    except ImportError:
+        try:
+            import graph
+        except ImportError:
+            return None
+    return graph
 
 
 def app_dir():
@@ -58,6 +78,9 @@ LIB = _find_library()
 DB_PATH = os.path.join(LIB, "index.sqlite")
 TEXT_DIR = os.path.join(LIB, "text")
 TOPICS = ("medical", "emergency", "howto", "repair", "encyclopedia")
+EMBED_WAIT = 10  # seconds a search waits for the query's vector (Ollama busy loading a chat model, say)
+SLOW_PAUSE = 60  # after a wait runs out, searches skip the vector this long instead of each waiting again
+_slow_until = 0.0
 
 # Ranking boost for sources with editorial review over wikiHow and Q&A sites.
 OFFICIAL = ("ready-gov", "cdc-travel", "medlineplus", "nhs-medicines", "military-medicine", "wikem",
@@ -85,7 +108,7 @@ def use_folder(path):
 
 class Library:
     def __init__(self, path=None):
-        path = path or DB_PATH
+        path = self.path = path or DB_PATH
         # check_same_thread=False only so a library swap can close it from another thread (see app/server.py)
         self.db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
         try:
@@ -123,17 +146,32 @@ class Library:
         if not hits:
             return []
         rank = dict(hits)
-        marks = ",".join("?" * len(rank))
-        info = {r[0]: r for r in self.db.execute(
-            "SELECT p.id, d.id, d.title, s.label, s.topic, d.file_id, p.offset, p.length, s.key, d.offset, d.length "
-            f"FROM passages p JOIN docs d ON d.id = p.doc_id JOIN sources s ON s.id = d.source_id "
-            f"WHERE p.id IN ({marks})", list(rank))}
+        info = self._info(rank)
         # BM25 ranks are negative (lower is better), so a weight above 1 moves a source up.
         order = sorted(info, key=lambda pid: rank[pid] * AUTHORITY.get(info[pid][8], 1.0))
-        results, seen_docs, shown = [], set(), set()
+        results = []
+        for result, r, text in self._results(order, info, words, topic, limit):
+            if scores:
+                low = f"{r[2]} {text}".lower()
+                result.update(score=rank[result["id"]] * AUTHORITY.get(r[8], 1.0),
+                              matched=sum(w[:5] in low for w in words))
+            results.append(result)
+        return results
+
+    def _info(self, pids):
+        marks = ",".join("?" * len(pids))
+        return {r[0]: r for r in self.db.execute(
+            "SELECT p.id, d.id, d.title, s.label, s.topic, d.file_id, p.offset, p.length, s.key, d.offset, d.length "
+            f"FROM passages p JOIN docs d ON d.id = p.doc_id JOIN sources s ON s.id = d.source_id "
+            f"WHERE p.id IN ({marks})", list(pids))}
+
+    def _results(self, order, info, words, topic, limit, skip=()):
+        """[(result, row, passage text)] for passages in order, at most one per article, leaving out articles in
+        skip ((title, source) pairs)."""
+        out, seen_docs, shown = [], set(), set()
         for pid in order:
-            r = info[pid]
-            if r[1] in seen_docs or (topic and topic != "any" and r[4] != topic):
+            r = info.get(pid)
+            if not r or r[1] in seen_docs or (r[2], r[3]) in skip or (topic and topic != "any" and r[4] != topic):
                 continue
             seen_docs.add(r[1])
             body = self._read_bytes(r[5], r[9], r[10]).split(b"\n\n", 1)[-1]  # the article without its title header
@@ -141,15 +179,92 @@ class Library:
                 continue
             shown.add(body)
             text = self._read(r[5], r[6], r[7])
-            results.append({"id": pid, "title": r[2], "source": r[3], "official": r[8] in OFFICIAL_LABEL,
-                            "snippet": _snippet(text, words)})
-            if scores:
-                low = f"{r[2]} {text}".lower()
-                results[-1].update(score=rank[pid] * AUTHORITY.get(r[8], 1.0),
-                                   matched=sum(w[:5] in low for w in words))
-            if len(results) >= limit:
+            out.append(({"id": pid, "title": r[2], "source": r[3], "official": r[8] in OFFICIAL_LABEL,
+                         "snippet": _snippet(text, words)}, r, text))
+            if len(out) >= limit:
                 break
-        return results
+        return out
+
+    # ---------- by meaning ----------
+
+    def _vectors(self):
+        return vectors.get(os.path.dirname(os.path.abspath(self.path)), self.db)
+
+    def meaning_status(self):
+        """'on' when search by meaning works here, else why not (a key of vectors.WHY)."""
+        vec, status = self._vectors()
+        return vectors.model_status() if vec else status
+
+    # ---------- the topic map (graph.py) ----------
+
+    def graph(self):
+        """(Graph or None, status): the library's topic map, when it has one (relate.md)."""
+        graph = graph_module()
+        if graph is None:
+            return None, "no-graph"
+        return graph.get(os.path.dirname(os.path.abspath(self.path)), self.db)
+
+    def passage_info(self, pids):
+        """{passage id: (article title, source label)}"""
+        return {pid: (r[2], r[3]) for pid, r in self._info(list(pids)).items()} if pids else {}
+
+    def doc_ids(self, pids):
+        """{passage id: doc id}"""
+        if not pids:
+            return {}
+        marks = ",".join("?" * len(pids))
+        return dict(self.db.execute(f"SELECT id, doc_id FROM passages WHERE id IN ({marks})", list(pids)))
+
+    def search_both(self, query, topic=None, limit=8, dedupe=True, words=None):
+        """{"words": keyword results, "meaning": results by meaning, "meaning_status": "on" or why not}. words: how
+        many keyword results (limit by default). The meaning results leave out articles already in the words results
+        (unless dedupe=False). The query's vector is made while the keyword search runs; if that takes longer than
+        EMBED_WAIT seconds, it's keywords only this time."""
+        global _slow_until
+        vec, status = self._vectors()
+        if vec and time.monotonic() < _slow_until:
+            vec, status = None, "slow"
+        if not query.strip():
+            vec = None
+        both = {"words": [], "meaning": [], "meaning_status": status}
+        made = {}
+        worker = None
+        if vec:
+            worker = threading.Thread(target=lambda: made.update(zip(("qvec", "status"), vectors.embed_query(query))),
+                                      daemon=True)
+            worker.start()
+        both["words"] = self.search(query, topic=topic, limit=limit if words is None else words)
+        if worker:
+            worker.join(EMBED_WAIT)
+            if worker.is_alive():
+                _slow_until = time.monotonic() + SLOW_PAUSE
+            both["meaning_status"] = made.get("status", "slow" if worker.is_alive() else "error")
+            if made.get("qvec") is not None:
+                skip = {(r["title"], r["source"]) for r in both["words"]} if dedupe else set()
+                try:
+                    both["meaning"] = self._meaning(vec, made["qvec"], query, topic, limit, skip)
+                except Exception:  # noqa: BLE001 - a damaged vectors file: keywords still work
+                    both["meaning_status"] = "error"
+        return both
+
+    def _meaning(self, vec, qvec, query, topic, limit, skip):
+        sources = None
+        if topic and topic != "any":
+            sources = {r[0] for r in self.db.execute("SELECT id FROM sources WHERE topic=?", (topic,))}
+            if not sources:
+                return []
+        hits = vec.search(qvec, limit=max(60, limit * 8), sources=sources)
+        order = [pid for pid, _ in hits]
+        info = self._info(order) if order else {}
+        return [res for res, _, _ in self._results(order, info, query_words(query), topic, limit, skip)]
+
+    def hybrid(self, question, limit=4, topic=None):
+        """One list for a question asked in the person's own words: keyword and meaning results fused, meaning
+        weighted 2:1 (it did best in semantic_test.py's eval). Keyword results only, without meaning search."""
+        both = self.search_both(question, topic=topic, limit=20, dedupe=False)
+        if not both["meaning"]:
+            return both["words"][:limit]
+        return fuse([both["words"], both["meaning"]], (1, 2))[:limit]
 
     def read(self, passage_id, max_chars=5000):
         """Article text starting at a passage, about max_chars long."""
@@ -160,8 +275,7 @@ class Library:
             return None
         doc_id, title, label, url, file_id, key = row
         parts, size, next_id = [], 0, None
-        for pid, offset, length in self.db.execute(
-                "SELECT id, offset, length FROM passages WHERE doc_id=? AND id>=? ORDER BY id", (doc_id, passage_id)):
+        for pid, offset, length in self._doc_passages(doc_id, passage_id):
             if parts and size + length > max_chars:
                 next_id = pid
                 break
@@ -182,10 +296,28 @@ class Library:
         doc_id, title, label, url, file_id, start, length, key = row
         raw = self._read_bytes(file_id, start, length)
         parts = [{"id": pid, "text": raw[off - start:off - start + n].decode("utf-8", "replace")}
-                 for pid, off, n in self.db.execute(
-                     "SELECT id, offset, length FROM passages WHERE doc_id=? ORDER BY id", (doc_id,))]
+                 for pid, off, n in self._doc_passages(doc_id, passage_id, whole=True)]
         return {"doc_id": doc_id, "title": title, "source": label, "url": url, "official": key in OFFICIAL_LABEL,
                 "license": self.license(key), "focus": passage_id, "parts": parts}
+
+    def _doc_passages(self, doc_id, passage_id, whole=False):
+        """(id, offset, length) of an article's passages from passage_id on, or all of them with whole=True.
+
+        The builders write each article's passages one after another, so they sit in a run of ids around any one of
+        them. Walking the ids from passage_id reads only that run. passages has no index on doc_id, and filtering on
+        it costs a scan of the whole table (about 0.35 s on the full library)."""
+        start = passage_id
+        if whole:
+            for pid, did in self.db.execute("SELECT id, doc_id FROM passages WHERE id<=? ORDER BY id DESC",
+                                            (passage_id,)):
+                if did != doc_id:
+                    break
+                start = pid
+        for pid, did, offset, length in self.db.execute(
+                "SELECT id, doc_id, offset, length FROM passages WHERE id>=? ORDER BY id", (start,)):
+            if did != doc_id:
+                break
+            yield pid, offset, length
 
     def license(self, key):
         """The source's license line, from libraries built since licenses were kept ('' before that)."""
@@ -200,6 +332,17 @@ class Library:
         with open(os.path.join(TEXT_DIR, path), "rb") as f:
             f.seek(offset)
             return f.read(length)
+
+
+def fuse(lists, weights, k=60):
+    """Reciprocal rank fusion of result lists, by article: each list adds weight / (k + rank)."""
+    scores, first = {}, {}
+    for results, weight in zip(lists, weights):
+        for rank, r in enumerate(results):
+            key = (r["title"], r["source"])
+            scores[key] = scores.get(key, 0.0) + weight / (k + rank)
+            first.setdefault(key, r)
+    return [first[key] for key in sorted(scores, key=lambda key: -scores[key])]
 
 
 def query_words(query):

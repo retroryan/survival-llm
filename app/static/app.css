@@ -218,10 +218,25 @@ textarea:focus { border-color: var(--accent); }
 .reader-body section.cited { background: var(--cite); border-left-color: var(--cite-line); border-radius: 4px; }
 .reader-body .cited-label { font-size: 12px; font-weight: 650; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; padding-top: 8px; }
 .result { padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.r-section { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 2px; }
+.sources .label.sublabel { margin-top: 4px; font-size: 12px; }
+.meaning-off { margin-top: 14px; }
 .result:hover .r-title { color: var(--accent); }
 .r-title { font-weight: 600; }
 .r-src { color: var(--muted); font-size: 13px; }
 .r-snip { font-size: 14px; color: var(--muted); }
+
+/* the topic map: chips for topics, a topic's page in the reader */
+.topic-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 10px; }
+.chip { background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font: inherit;
+  font-size: 13px; color: inherit; cursor: pointer; }
+.chip:hover { border-color: var(--accent); color: var(--accent); }
+.topic-items { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.topic-items li { display: flex; align-items: center; gap: 4px; }
+.linklike.ev { display: inline; font-size: 12px; color: var(--muted); }
+.linklike.inline { display: inline; }
+.reader-body > .linklike { margin: 4px 0; font-size: 14px; }
+.topic-note { margin-top: 18px; font-size: 13px; }
 
 /* model choice */
 .model-btn strong { font-weight: 650; }

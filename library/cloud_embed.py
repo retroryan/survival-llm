@@ -188,6 +188,8 @@ def verify(a):
 # ---- GPU side ----
 
 def run(a):
+    # Batch shapes vary from passage to passage; this keeps freed GPU memory reusable.
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import numpy as np
     import torch
     import sentence_transformers
@@ -228,6 +230,29 @@ def run(a):
     except Exception as e:  # noqa: BLE001
         print(f"couldn't show tokens ({e!r})", flush=True)
 
+    tok = model.tokenizer
+    full_dims = model.get_embedding_dimension() if hasattr(model, "get_embedding_dimension") \
+        else model.get_sentence_embedding_dimension()
+    split_notes = [0]
+
+    def _encode(idx, texts, out):
+        """Embed texts[idx] into out[idx]; on CUDA out of memory, halve the batch and try again."""
+        try:
+            e = model.encode([texts[j] for j in idx], batch_size=len(idx), convert_to_numpy=True,
+                             show_progress_bar=False)
+            out[idx] = np.asarray(e, dtype=np.float32)
+        except getattr(torch, "OutOfMemoryError", torch.cuda.OutOfMemoryError):  # torch.OutOfMemoryError: 2.1+
+            if len(idx) == 1:
+                raise
+            torch.cuda.empty_cache()
+            if split_notes[0] < 5:
+                print(f"  out of memory on {len(idx)} passages; splitting (lower --tokens if this repeats)",
+                      flush=True)
+            split_notes[0] += 1
+            h = len(idx) // 2
+            _encode(idx[:h], texts, out)
+            _encode(idx[h:], texts, out)
+
     dims, start, done_n = manifest["dims"], time.monotonic(), 0
     left = sum(s["count"] for s in todo)
     for s in todo:
@@ -240,9 +265,21 @@ def run(a):
                 texts.append(r["text"])
         if len(ids) != s["count"]:
             sys.exit(f"{s['name']}: {len(ids):,} passages, the manifest says {s['count']:,} (re-upload it)")
-        # encode() sorts by length into batches and returns them in the input order (passage id order)
-        v = model.encode(texts, batch_size=a.batch, convert_to_numpy=True, show_progress_bar=False)
-        v = np.asarray(v, dtype=np.float32)
+        # Batches by token budget, not a fixed count: memory grows with passages x the longest one in the batch
+        # (256 passages of ~2,600 tokens wanted a 15 GB tensor). Longest first, so an OOM shows up at once.
+        lens = np.fromiter((min(len(t), manifest["max_tokens"]) for t in
+                            tok(texts, add_special_tokens=True, truncation=True,
+                                max_length=manifest["max_tokens"])["input_ids"]), dtype=np.int64, count=len(texts))
+        order = np.argsort(-lens, kind="stable")
+        v = np.empty((len(texts), full_dims), dtype=np.float32)
+        i, last_note = 0, time.monotonic()
+        while i < len(order):
+            n = max(1, min(a.batch, a.tokens // int(lens[order[i]])))
+            _encode(order[i:i + n], texts, v)
+            i += n
+            if time.monotonic() - last_note > 60:
+                print(f"  {s['name']}: {i:,} of {len(texts):,}", flush=True)
+                last_note = time.monotonic()
         if not np.isfinite(v).all():
             sys.exit(f"{s['name']}: the model returned NaN or infinite numbers; stopping (check the dtype)")
         v = v[:, :dims]
@@ -254,7 +291,8 @@ def run(a):
         os.replace(base + ".f16.tmp", base + ".f16")
         secs = time.monotonic() - t0
         with open(base + ".done", "w") as f:
-            json.dump({"count": len(ids), "seconds": round(secs, 1), "batch": a.batch,
+            json.dump({"count": len(ids), "seconds": round(secs, 1), "tokens_per_batch": a.tokens,
+                       "max_batch": a.batch, "oom_splits": split_notes[0],
                        "runtime": f"sentence-transformers, bfloat16, {a.device}", "versions": versions}, f)
         done_n += len(ids)
         left -= len(ids)
@@ -269,12 +307,17 @@ def run(a):
 def main():
     ap = argparse.ArgumentParser(description="Embed the library on a rented GPU.")
     ap.add_argument("command", choices=["export", "run", "verify"])
-    ap.add_argument("--dir", default=os.path.join(ROOT, "embeddings.noindex", "cloud"),
-                    help="holds manifest.json, shards/ and out/ (on the pod: where you uploaded it)")
+    # The copy of this script inside an export dir (the one uploaded to the pod) defaults to that dir.
+    here_is_export = os.path.exists(os.path.join(HERE, "manifest.json"))
+    ap.add_argument("--dir", default=HERE if here_is_export else os.path.join(ROOT, "embeddings.noindex", "cloud"),
+                    help="holds manifest.json, shards/ and out/ (default: this script's own dir when it sits in "
+                         "an export, as on the pod; else embeddings.noindex/cloud)")
     ap.add_argument("--group", choices=["test", "shard"], default="shard",
                     help="run / verify: the 355k test passages or every passage")
     ap.add_argument("--only", metavar="PATTERN", help="run: only shards whose name matches, e.g. 'shard_00*'")
-    ap.add_argument("--batch", type=int, default=256, help="run: passages per GPU batch")
+    ap.add_argument("--tokens", type=int, default=65536,
+                    help="run: tokens per GPU batch (passages x the longest one); lower it if memory runs out")
+    ap.add_argument("--batch", type=int, default=512, help="run: at most this many passages per GPU batch")
     ap.add_argument("--device", default="cuda", help="run: cuda on the pod; mps or cpu for a trial on a Mac")
     ap.add_argument("--limit", type=int, default=0, help="export: only the first N passages (a trial)")
     ap.add_argument("--shard-size", type=int, default=SHARD_SIZE, help="export: passages per shard")

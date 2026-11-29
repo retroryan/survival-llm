@@ -23,6 +23,13 @@ OLLAMA_URL="https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION"
 PYWEBVIEW="pywebview==6.2.1"
 PYPDF="pypdf==6.19.0"  # reads the PDFs people add to their own files (pure Python, same for Mac and Windows)
 TRUSTSTORE="truststore==0.10.4"  # checks web certificates with the system's own store (pure Python)
+NUMPY="numpy==2.0.2"  # search by meaning (library/vectors.py); Mac only until Windows gets it
+# The Topic map page (library/graph_viz.py): draws the topic map with NVL, no Neo4j database. Mac only, like the topic
+# map itself (it needs numpy). It brings IPython, pydantic and their own (about 32 MB unpacked).
+NEO4J_VIZ="neo4j-viz==0.5.0"
+# Paths between two topics in the topic map (library/graph.py reads graph/topics.rl with it). Optional: without it the
+# app finds the same paths in SQLite. Mac only, like the rest of the topic map. Pinned: Relate is young.
+RELATE="relate-db==1.4.0"
 
 mkdir -p "$CACHE" "$DIST"
 
@@ -35,7 +42,8 @@ fetch_python() {  # $1 = target triple
 copy_app() {  # $1 = destination folder for the app code
   mkdir -p "$1/library" "$1/app/static"
   cp "$REPO/core.py" "$REPO/memory.py" "$1/"
-  cp "$REPO/library/search.py" "$REPO/library/passages.py" "$REPO/library/myfiles.py" "$1/library/"
+  cp "$REPO/library/search.py" "$REPO/library/passages.py" "$REPO/library/myfiles.py" "$REPO/library/vectors.py" \
+     "$REPO/library/graph.py" "$REPO/library/graph_schema.py" "$REPO/library/graph_viz.py" "$1/library/"
   cp "$REPO/app/server.py" "$1/app/"
   cp "$REPO/app/static/"* "$1/app/static/"
   cp "$REPO/LICENSE" "$REPO/README.md" "$REPO/SOURCES.md" "$1/"
@@ -81,7 +89,8 @@ if [ "$TARGET" = dev ]; then
   rm -rf "$DEV_APP"
   mkdir -p "$DEV_APP/Contents/MacOS" "$DEV_RES/ollama"
   tar -xzf "$(fetch_python aarch64-apple-darwin)" -C "$DEV_RES"
-  "$DEV_RES/python/bin/python3" -m pip install -q --no-compile --disable-pip-version-check "$PYWEBVIEW" "$PYPDF" "$TRUSTSTORE"
+  "$DEV_RES/python/bin/python3" -m pip install -q --no-compile --disable-pip-version-check "$PYWEBVIEW" "$PYPDF" "$TRUSTSTORE" \
+    "$NUMPY" "$NEO4J_VIZ" "$RELATE"
   rm -rf "$DEV_RES/python/lib/python3.12/site-packages/PyObjCTest"
   tar -xzf "$(fetch_ollama ollama-darwin.tgz)" -C "$DEV_RES/ollama"
   ln -s "$REPO" "$DEV_RES/app"
@@ -101,7 +110,8 @@ RES="$APP/Contents/Resources"
 rm -rf "$DIST/mac"
 mkdir -p "$APP/Contents/MacOS" "$RES"
 tar -xzf "$(fetch_python aarch64-apple-darwin)" -C "$RES"
-"$RES/python/bin/python3" -m pip install -q --no-compile --disable-pip-version-check "$PYWEBVIEW" "$PYPDF" "$TRUSTSTORE"
+"$RES/python/bin/python3" -m pip install -q --no-compile --disable-pip-version-check "$PYWEBVIEW" "$PYPDF" "$TRUSTSTORE" "$NUMPY" \
+  "$NEO4J_VIZ" "$RELATE"
 rm -rf "$RES/python/lib/python3.12/site-packages/PyObjCTest"  # pyobjc's own test suite
 copy_app "$RES/app"
 clang -O2 -arch arm64 -mmacosx-version-min=14.0 "$HERE/launcher.c" -o "$APP/Contents/MacOS/Survival LLM" \

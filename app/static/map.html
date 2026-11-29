@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="{{TOKEN}}">
+<title>Topic map · Survival LLM</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/map.css">
+</head>
+<body class="map-page">
+<header class="top map-top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span>Topic map</div>
+  <nav class="map-modes" role="tablist" aria-label="What to show">
+    <button type="button" role="tab" data-mode="topic" aria-selected="true">One topic</button>
+    <button type="button" role="tab" data-mode="connect" aria-selected="false">Two topics</button>
+    <button type="button" role="tab" data-mode="slice" aria-selected="false">A slice</button>
+  </nav>
+</header>
+<form id="map-form" class="map-form" autocomplete="off">
+  <div data-for="topic">
+    <label>Topic <input id="f-name" name="name" placeholder="e.g. hypothermia" required></label>
+    <label>Show <select id="f-hops" name="hops"><option value="1">its neighbours</option>
+      <option value="2">two steps out</option></select></label>
+  </div>
+  <div data-for="connect" hidden>
+    <label>From <input id="f-a" name="a" placeholder="e.g. ibuprofen"></label>
+    <label>to <input id="f-b" name="b" placeholder="e.g. warfarin"></label>
+  </div>
+  <div data-for="slice" hidden>
+    <fieldset class="kinds"><legend>Kinds of topic</legend><span id="f-kinds"></span></fieldset>
+    <label>Source <select id="f-source" name="source"><option value="">all</option></select></label>
+    <label>Relation <select id="f-relation" name="relation"><option value="">all</option></select></label>
+  </div>
+  <button class="primary" type="submit">Show</button>
+</form>
+<main class="map-main">
+  <div class="map-stage">
+    <iframe id="map-frame" title="Topic map picture" sandbox="allow-scripts allow-same-origin allow-downloads"></iframe>
+    <p id="map-message" class="map-message meta">Pick a topic to see how it connects.</p>
+  </div>
+  <aside class="map-side" id="map-side" aria-live="polite">
+    <div id="side-body"><p class="meta">Click a topic to see more and grow the map from it. Click a line to see where
+      it comes from. Drag to move, scroll to zoom.</p></div>
+    <div class="legend" id="legend"></div>
+    <p class="meta map-note">Lines come from the articles' own infoboxes, headings and links, not checked by a person.
+      Read the passage before relying on one.</p>
+  </aside>
+</main>
+<script src="/static/map.js"></script>
+</body>
+</html>
