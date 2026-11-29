@@ -26,7 +26,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_library as bl  # noqa: E402
-from graph_schema import (ALIAS_HEADINGS, CONDITION_FIELDS, FOCUS_SOURCES, GENERIC_TOPICS, INFOBOX,
+from graph_schema import (fingerprint, ALIAS_HEADINGS, CONDITION_FIELDS, FOCUS_SOURCES, GENERIC_TOPICS, INFOBOX,
                           MEDICINE_FIELDS, NEGATED, SAME_TOPIC,  # noqa: E402
                           MEDICINE_HEADINGS, REVIEWED, SYMMETRIC, TEXT_HEADINGS, WIKI_HEADINGS, WIKI_SOURCES, base,
                           heading_rule, norm)
@@ -821,7 +821,8 @@ class Loader:
             CREATE INDEX links_src ON links(src);
         """)
         count, max_id = self.db.execute("SELECT COUNT(*), MAX(id) FROM passages").fetchone()
-        meta = {"version": VERSION, "count": count, "max_id": max_id, "topics": T - 1, "edges": len(self.kept),
+        meta = {"version": VERSION, "count": count, "max_id": max_id, "fingerprint": fingerprint(self.db, (count, max_id)),
+                "topics": T - 1, "edges": len(self.kept),
                 "links": len(self.links), "built": time.strftime("%Y-%m-%d %H:%M"), "only": sorted(self.only or []),
                 "relate": None}
         db.executemany("INSERT INTO meta VALUES(?,?)", ((k, json.dumps(v)) for k, v in meta.items()))

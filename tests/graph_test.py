@@ -90,7 +90,7 @@ EDGES = [  # (src, rel, dst, w, how, section, source, evidence title)
 GDIR = graph.folder_of(LIB)
 
 
-def write_graph(count=len(ARTICLES), version=graph.VERSION):
+def write_graph(count=len(ARTICLES), version=graph.VERSION, fp=None):
     os.makedirs(GDIR, exist_ok=True)
     path = os.path.join(GDIR, "topics.sqlite")
     if os.path.exists(path):
@@ -141,7 +141,7 @@ def write_graph(count=len(ARTICLES), version=graph.VERSION):
     np.array(dt_val, np.uint32).tofile(os.path.join(GDIR, "doc_topics.u32"))
     with open(os.path.join(GDIR, "meta.json"), "w") as f:
         json.dump({"version": version, "count": count, "max_id": max(PID.values()), "topics": T - 1,
-                   "edges": len(EDGES), "links": 2, "relate": None}, f)
+                   "edges": len(EDGES), "links": 2, "relate": None, **({"fingerprint": fp} if fp else {})}, f)
 
 
 # ---------- graph_schema ----------
@@ -182,6 +182,14 @@ check("reading from a passage stays in its article", lib.read(PID["Headache"], 1
 check("no graph folder: no-graph", graph.get(LIB, lib.db) == (None, "no-graph"))
 write_graph(count=99)
 check("a graph for another build of the library: mismatch", graph.get(LIB, lib.db)[1] == "mismatch")
+write_graph(fp="0" * 24)
+check("same counts but other passages (fingerprint differs): mismatch", graph.get(LIB, lib.db)[1] == "mismatch")
+fp = graph_schema.fingerprint(lib.db)
+check("the fingerprint is the same each time and changes with the passages",
+      fp == graph_schema.fingerprint(lib.db) and len(fp) == 24 and fp != "0" * 24, fp)
+write_graph(fp=fp)
+check("the matching fingerprint opens", graph.get(LIB, lib.db)[1] == "on")
+graph.forget()
 write_graph()
 open(os.path.join(GDIR, "mentions.off"), "wb").close()
 try:

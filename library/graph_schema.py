@@ -182,3 +182,21 @@ def _pattern(key):
     if key not in _patterns:
         _patterns[key] = re.compile(key[3:])
     return _patterns[key]
+
+
+def fingerprint(db, counts=None, samples=256):
+    """A short hash of the library's passages, to tell a topic map built for this library from one built for another
+    with the same passage count and max id. It reads `samples` passages spread over the ids (each by its primary key,
+    so about 50 ms on the full library) with their place in the text files and their article's title. counts: the
+    (COUNT(*), MAX(id)) of passages, when the caller has it (counting the full library takes about 0.5 s)."""
+    import hashlib
+    count, max_id = counts or db.execute("SELECT COUNT(*), MAX(id) FROM passages").fetchone()
+    h = hashlib.blake2b(digest_size=12)
+    h.update(f"{count} {max_id}".encode())
+    if max_id:
+        for k in range(samples):
+            row = db.execute("SELECT p.id, p.doc_id, p.offset, p.length, d.title FROM passages p "
+                             "LEFT JOIN docs d ON d.id = p.doc_id WHERE p.id >= ? ORDER BY p.id LIMIT 1",
+                             (1 + k * (max_id - 1) // max(1, samples - 1),)).fetchone()
+            h.update(repr(row).encode())
+    return h.hexdigest()

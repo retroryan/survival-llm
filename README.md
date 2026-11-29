@@ -14,6 +14,34 @@ and shows you the exact passage each answer came from.
 - **Updates itself.** Check for updates, at the bottom of the window, looks for a new version (it also looks once a day while it runs, by fetching one small file from the project's web page; nothing about you is sent). Update now downloads it, checks it, and restarts into it, keeping your models, library, files and settings. Newer libraries are offered there too.
 - **Built for emergencies.** About 1.5 million articles (500,000 in the smaller download): about 930,000 of Wikipedia's most-read articles, WikiMed, MedlinePlus, a UK medicines guide, WikEM, Ready.gov, CDC, U.S. military and FEMA survival and first-aid manuals, the USDA canning guide, risk references for estimating micromorts (life tables, U.S. death rates), wikiHow, iFixit, Appropedia, Energypedia and practical Q&A. See [SOURCES.md](SOURCES.md).
 
+## Quick start (from source, on a Mac)
+
+```bash
+# 1. Python packages: the app window, search by meaning, the topic map and its page, and building the map
+python3 -m venv .venv
+.venv/bin/pip install pywebview pypdf truststore numpy==2.0.2 neo4j-viz==0.5.0 relate-db==1.4.0 libzim pyahocorasick
+
+# 2. Run the app from this folder (it uses the library the app installed; see "Run from source" below)
+.venv/bin/python app/server.py              # in its own window; --browser for your web browser
+.venv/bin/python tests/run_all.py           # the checks: no model, Ollama or library needed
+
+# 3. Build the library's topic map. No AI model is called: it comes from the library's own links,
+#    infoboxes, headings and lists. About an hour (walking Wikipedia's links is the slow part).
+.venv/bin/python library/build_graph.py all
+.venv/bin/python library/build_graph.py check        # open it as the app does and explore a few topics
+#    or a one-minute test build of the medical sources only:
+.venv/bin/python library/build_graph.py all --only wikimed,nhs-medicines,medlineplus,wikem
+
+# 4. Try it as the Mac app: "Survival LLM Dev" in ~/Applications, running the code in this folder
+bin/dev              # builds it the first time (and after packaging/build.sh changes), then opens it
+bin/dev --rebuild    # build it again by hand; bin/dev log follows its log, bin/dev stop quits it
+```
+
+When the library has a topic map, **Topic map** at the top of the app opens a page to see how topics connect. The
+map lives in `<library>/graph/`, and the walk's working files in `<library>/graph-work/` (a few GB) can be deleted
+afterwards. Search by meaning needs the library's vectors too: see [library/SEMANTIC_SEARCH.md](library/SEMANTIC_SEARCH.md).
+The design and status of the topic map are in [relate.md](relate.md).
+
 ## Install
 
 Do this while you have internet. After that, it needs none. Setup takes 20 minutes to about 2½ hours, depending on

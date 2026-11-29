@@ -581,8 +581,10 @@ Outdoors Stack Exchange (`build_graph.py load --only wikimed,nhs-medicines,medli
 - **The dev app gets numpy, neo4j-viz and Relate**, so the new features can be tried in it.
 - **The build reads each article's real passage ids** instead of counting from the first one.
 - `cloud_embed.py` works with torch older than 2.1.
-- Not changed: the graph is matched to a library by passage count, max id and version, with no content hash. A rebuild
-  with the same counts but different text would keep the old map until `build_graph.py` runs again.
+- **A map is matched to its library by a fingerprint too**, not only the passage count, max id and version.
+  `graph_schema.fingerprint` hashes 256 passages spread over the ids, with their place in the text files and their
+  article's title (about 50 ms on the full library). A library rebuilt to the same counts with different text then
+  turns the old map off. Maps built before this have no fingerprint and still open.
 
 **Found on the way, and fixed.** `search.read()` and `document()` looked up `WHERE doc_id=?`, and
 `passages.doc_id` has no index, so each call cost about 0.35 s on the full library. They now walk the run of

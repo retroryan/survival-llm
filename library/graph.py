@@ -22,9 +22,9 @@ except ImportError:
     np = None
 
 try:
-    from library.graph_schema import GROUPS, QUERY_WORDS, SYMMETRIC, norm, variants
+    from library.graph_schema import GROUPS, QUERY_WORDS, SYMMETRIC, fingerprint, norm, variants
 except ImportError:  # run with library/ itself on the path (build_graph.py)
-    from graph_schema import GROUPS, QUERY_WORDS, SYMMETRIC, norm, variants
+    from graph_schema import GROUPS, QUERY_WORDS, SYMMETRIC, fingerprint, norm, variants
 
 FOLDER = "graph"
 VERSION = 1
@@ -94,6 +94,9 @@ def _load(lib_dir, db):
     except sqlite3.Error:
         return None, "error"
     if (count, max_id) != (meta.get("count"), meta.get("max_id")) or meta.get("version") != VERSION:
+        return None, "mismatch"
+    # maps built before the fingerprint have none, and still open
+    if meta.get("fingerprint") and meta["fingerprint"] != fingerprint(db, (count, max_id)):
         return None, "mismatch"
     try:
         return Graph(folder_of(lib_dir), meta), "on"
