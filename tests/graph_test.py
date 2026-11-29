@@ -174,6 +174,16 @@ if graph_load:
           [h for h, _t in segs] == ["Overview", "Side effects", "Dosage"] and "rash" in segs[1][1], segs)
     check("text_norm matches norm for plain words", graph_load.text_norm("Hypothermia, Shivering!").split()
           == graph_schema.norm("Hypothermia, Shivering!").split(), graph_load.text_norm("Hypothermia, Shivering!"))
+    names = [None, "Transplant (TV series)", "Organ transplantation", "Nuts (1987 film)", "Nuts", "Run (baseball)",
+             "Run (cricket)", "Mood (psychology)"]
+    rows = [("transplant", 1, 1), ("transplant", 2, 2), ("nuts", 3, 1), ("nuts", 4, 0), ("run", 5, 1), ("run", 6, 1),
+            ("mood", 7, 1), ("transplant (tv series)", 1, 0)]
+    pick = {}
+    for n, tid, _h in graph_load.matcher_rows(rows, names):
+        pick.setdefault(n, names[tid])
+    check("text matching picks the thing, not the film", pick.get("transplant") == "Organ transplantation"
+          and pick.get("nuts") == "Nuts" and pick.get("mood") == "Mood (psychology)", pick)
+    check("a bare name several articles share isn't matched", "run" not in pick, pick)
 
 # ---------- graph.get: fails soft ----------
 

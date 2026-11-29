@@ -77,6 +77,20 @@ def text_norm(s):
     return NONWORD.sub(" ", s.lower().translate(ACCENTS))
 
 
+
+def matcher_rows(name_rows, tnames):
+    """The (name, topic, how) rows text matching may use, best first: titles, then bare titles, then redirects. A
+    film or song's bare title ("transplant" from "Transplant (TV series)") never stands for it, and its full title
+    comes after everything else; a bare title several articles share ("mental", "run") is a guess unless a title or
+    redirect claims it."""
+    media = {tid for tid, t in enumerate(tnames) if t and MEDIA.search(t)}
+    rows = sorted(name_rows, key=lambda r: (r[1] in media, r[2]))
+    bare = defaultdict(set)
+    for n, tid, how in rows:
+        if how == 1 and tid not in media:
+            bare[n].add(tid)
+    return [r for r in rows if not (r[1] in media and r[2] or r[2] == 1 and len(bare[r[0]]) > 1)]
+
 class Loader:
     def __init__(self, lib, work, only=None):
         self.generic = set()  # general topics (GENERIC_TOPICS), set by finish_edges
@@ -281,7 +295,8 @@ class Loader:
             chosen.append((did, title))
         # one topic per normalized title; its home article from the most trusted source
         order = {k: i for i, k in enumerate(HOME_ORDER)}
-        chosen.sort(key=lambda x: (order.get(self.key_of(x[0]), 99), x[0]))
+        # "Acid" and "ACID" (the database term) are one name: the plain word is the topic, the acronym joins it
+        chosen.sort(key=lambda x: (order.get(self.key_of(x[0]), 99), (x[1] or "").isupper(), x[0]))
         self.topic_of_name, self.tnames, self.home, self.tkind = {}, [None], [0], [None]
         self.doc_topic = np.zeros(self.max_doc + 1, np.int32)
         for did, title in chosen:
@@ -442,7 +457,7 @@ class Loader:
         self.name_list = []
         seen = set()
         self.exact = {}
-        for n, tid, _how in self.name_rows:
+        for n, tid, _how in matcher_rows(self.name_rows, self.tnames):
             self.exact.setdefault(n, tid)
             if not self.home[tid]:
                 continue  # a tag-only topic: found through its tags, not by its name in text

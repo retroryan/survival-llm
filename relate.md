@@ -571,6 +571,21 @@ Transplant (TV series)", "Interstitial cystitis: treated by Nuts (1987 film)"): 
 media article. The build now drops an edge when either end is a media title (needs `build_graph.py load` again). A
 better fix would send those to the thing itself (Organ transplantation, Nut (fruit)).
 
+**Second rebuild (2026-11-29, 519 s, 10.6 GB peak).** 696,049 topics, 107,377 typed edges, 12,220,741 links. The edge
+filter alone caught 2 of the 1,802 film edges: the rest came from NHS and MedlinePlus text, where the name matcher
+took the first topic for a name and a bare title ("transplant" from "Transplant (TV series)") came before the real
+one's redirect. The matcher now takes titles, then bare titles, then redirects; a film's bare title never matches;
+and a bare title several articles share ("mental", "run") doesn't match unless a title or redirect claims it. Film
+edges left: 0. Allopurinol's are its NHS interactions (Azathioprine, Warfarin, Furosemide...).
+
+The same check found two more kinds of wrong target, each a few dozen edges:
+- **An acronym took the plain word's name.** "Acid" and "ACID" (the database term) are one normalized name, and
+  ACID came first, so "acid" in a list went to ACID (14 edges), and the same for FITS. The plain title now wins
+  inside a source; this needs `build_graph.py load` again.
+- **Redirects from odd titles.** A Wikipedia redirect gives "run" to Linux, so a "Run" bullet under Achilles
+  tendinitis's treatment says "Linux"; "rest" goes to REST (11 edges), since Wikipedia has no plain "Rest" article.
+  Not fixed.
+
 Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
 has no typed edges. Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
 
