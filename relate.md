@@ -606,9 +606,18 @@ Kinds: Condition 9,959, Symptom 908, Treatment 899, Medicine 12,193, Plant 17,35
 mentions 220 s (81–110 s and 151–162 s before), so splitting at commas costs about a minute. The peak memory of the
 five loads (10.5, 10.6, 11.9, 12.5, 11.2 GB) goes up and down with the Mac's state, not the code.
 
+**Sixth rebuild (2026-11-29, 514 s, 13.2 GB peak).** 696,049 topics, 102,581 typed edges, 12,221,100 links. Two new
+rules. Redirect titles that aren't plain names (".run" to Linux, "Drink!", "ReST", "HeAT") are no longer names. An
+acronym (a name whose every spelling is in capitals: REST, FAST, FITS, NSAID) is matched only where the text writes it
+with two capitals or more, so "Rest" and "Fits" in a list no longer count, while "NSAIDs", "hCG" and "HIV/AIDS" do.
+Against the fifth map, 208 edges went and 7 came. The ones that went are REST (11), FAST (27), FITS, DIC
+Entertainment, Flower Boy, Study of Transition, Outcomes, and Gender, band and TV-station names, and "1" to "5" as
+symptoms of schizophrenia. Only five "treated by hCG" edges were real, and two of those (molar pregnancy, teratoma)
+read a marker as a treatment. The first try flagged "diarrhoea" as an acronym because "DIARRHOEA" is also a redirect,
+and lost 66 Diarrhea and 49 NSAID edges; a name is an acronym now only if none of its spellings is a plain word.
+
 Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
-has no typed edges. Redirects from odd titles ("run" to Linux, "rest" to REST) give a few dozen wrong
-section edges. A brand's ingredients list ("Dayquil (containing Acetaminophen, ... Pseudoephedrine)") reads as
+has no typed edges. The topic "1" (the number) still has 4 symptom edges from MedlinePlus lists. A brand's ingredients list ("Dayquil (containing Acetaminophen, ... Pseudoephedrine)") reads as
 "Paracetamol: interacts with Pseudoephedrine". Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
 
 **Measured on this Mac, on the medical build.** The build covered WikiMed, NHS medicines, MedlinePlus, WikEM and

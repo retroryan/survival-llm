@@ -14,6 +14,7 @@ import gzip
 import json
 import math
 import os
+import functools
 import re
 import shutil
 import sqlite3
@@ -92,14 +93,43 @@ def longest_hits(auto, name_list, text):
     return out
 
 
-def find_names(auto, name_list, text):
+def find_names(auto, name_list, text, upper=()):
     """The names in raw text, longest first at each place, never across a comma or semicolon: "Acetaminophen,
-    Dextromethorphan, Pseudoephedrine" is three medicines, not the Acetaminophen/dextromethorphan product."""
+    Dextromethorphan, Pseudoephedrine" is three medicines, not the Acetaminophen/dextromethorphan product. Names in
+    upper (acronyms such as REST, AIDS) count only where the text spells them in capitals (anywhere between the same
+    commas: "hearing aids and HIV/AIDS" still finds AIDS)."""
     out = []
     for piece in re.split(r"[,;]", text):
         if piece.strip():
-            out.extend(longest_hits(auto, name_list, " " + text_norm(piece) + " "))
+            for v in longest_hits(auto, name_list, " " + text_norm(piece) + " "):
+                if v not in upper or written_upper(name_list[v][0], piece):
+                    out.append(v)
     return out
+
+
+def is_acronym(title):
+    """REST, AIDS, CYP3A4, COVID-19: a title in capitals (two letters or more)."""
+    return len(re.sub(r"[^A-Za-z]", "", title)) >= 2 and title == title.upper()
+
+
+@functools.lru_cache(maxsize=65536)
+def _upper_pattern(name):
+    return re.compile(r"(?<![A-Za-z0-9])" + r"\W+".join(re.escape(w) for w in name.split()) + r"s?(?![A-Za-z0-9])",
+                      re.I)
+
+
+def written_upper(name, raw):
+    """Whether raw text spells the normalized name as an acronym, two capitals or more: "HIV/AIDS", "NSAIDs", "hCG",
+    not "hearing aids", "Rest" or "Fits"."""
+    return any(sum(c.isupper() for c in m.group()) >= 2 for m in _upper_pattern(name).finditer(raw))
+
+
+def plain_redirect(title):
+    """A redirect title that is a plain name: not ".run" (Linux), "Drink!" (a game) or "ReST" and "HeAT" (spelled
+    oddly on purpose)."""
+    if not title[:1].isalnum() or title[-1:] in "!?.":
+        return False
+    return not (" " not in title and len(title) <= 6 and re.search(r"[a-z][A-Z]", title))
 
 def matcher_rows(name_rows, tnames):
     """The (name, topic, how) rows text matching may use, best first: titles, then bare titles, then redirects. A
@@ -391,20 +421,27 @@ class Loader:
     def names(self):
         """name -> [(topic, how)]: how 0 title, 1 title without its bracket, 2 redirect or alias."""
         self.name_rows = []
+        caps, other = set(), set()  # (name, topic) spelled in capitals / spelled some other way
         for n, tid in self.topic_of_name.items():
             self.name_rows.append((n, tid, 0))
+            title = self.tnames[tid] or ""
+            (caps if is_acronym(title) else other).add((n, tid))
             b = base(n)
             if b != n and b:
                 self.name_rows.append((b, tid, 1))
+                (caps if is_acronym(re.sub(r"\s*\(.*\)\s*$", "", title)) else other).add((b, tid))
         for did, titles in self.redirect_titles.items():
             tid = self.doc_topic[did]
             if tid:
                 for tt in titles:
                     n = norm(tt)
-                    if n and n not in self.topic_of_name:
+                    if n and n not in self.topic_of_name and plain_redirect(tt):
                         self.name_rows.append((n, int(tid), 2))
+                        (caps if is_acronym(tt) else other).add((n, int(tid)))
+        # an acronym only if no spelling of it is a plain word: "DIARRHOEA" doesn't make "diarrhoea" one
+        self.acronyms = caps - other
         self.aliases = defaultdict(set)
-        log(f"{len(self.name_rows):,} names")
+        log(f"{len(self.name_rows):,} names, {len(self.acronyms):,} acronyms")
 
     # ---------- 4. typed edges ----------
 
@@ -493,6 +530,8 @@ class Loader:
             auto.add_word(k, len(self.name_list))
             self.name_list.append((n, tid))
         auto.make_automaton()
+        self.upper = {v for v, row in enumerate(self.name_list) if row in self.acronyms}
+        self.exact_upper = {n for n, tid in self.exact.items() if (n, tid) in self.acronyms}
         log(f"name matcher: {len(self.name_list):,} names ({time.time() - t:.0f} s)")
         rules = {k: v for k, v in TEXT_HEADINGS.items()}
         scan_keys = [k for k in self.keys if k not in WIKI_SOURCES and (not self.only or k in self.only)]
@@ -526,7 +565,7 @@ class Loader:
                     # cut the passage at its headings so a rule applies to the words under its heading only
                     for seg_head, seg in _segments(text, heading):
                         heading = seg_head
-                        hits = set(find_names(auto, self.name_list, seg))
+                        hits = set(find_names(auto, self.name_list, seg, self.upper))
                         found |= hits
                         if table and page:
                             if seg_head.lower() in ALIAS_HEADINGS:
@@ -575,8 +614,11 @@ class Loader:
                 continue  # "Impaired shivering" under Causes: not shivering
             if m:
                 item = ITEM_END.split(m.group(1), 1)[0]
-                tid = self.exact.get(norm(item))
-                if tid and len(item) < 80:
+                n_item = norm(item)
+                tid = self.exact.get(n_item)
+                if tid and n_item in self.exact_upper and not written_upper(n_item, item):
+                    tid = None  # "Rest" in a list isn't REST
+                if tid and len(item) < 80 and re.search(r"[a-z]", n_item):
                     self.text_cands.append((page, rule[0], rule[1], tid, pid, head, key, True))
                     line = m.group(1)[len(item):]  # "anticoagulants (such as warfarin)": warfarin too
                     if not line.strip():
@@ -584,7 +626,7 @@ class Loader:
             # a bullet in a reviewed source's list ("Serious side effects: - stomach ulcers") is trusted as it is;
             # names in other words need the two topics to be linked as well (text_edges)
             trusted = bool(m) and key in BULLET_TRUSTED and rule[0] in BULLET_RELATIONS
-            for v in find_names(auto, self.name_list, line):
+            for v in find_names(auto, self.name_list, line, self.upper):
                 self.text_cands.append((page, rule[0], rule[1], self.name_list[v][1], pid, head, key,
                                         ("bullet", v) if trusted else v))
 

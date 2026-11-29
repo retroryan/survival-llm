@@ -198,6 +198,20 @@ if graph_load:
     auto2.make_automaton()
     got2 = sorted(nl2[v][0] for v in graph_load.find_names(auto2, nl2, "Dayquil (containing Acetaminophen, Dextromethorphan)"))
     check("a name doesn't run across a comma", got2 == ["acetaminophen", "dextromethorphan"], got2)
+    nl3 = [("rest", 1), ("hiv aids", 2), ("aids", 3), ("water", 4)]
+    auto3 = ahocorasick.Automaton()
+    for i, (n, _t) in enumerate(nl3):
+        auto3.add_word(" " + n + " ", i)
+    auto3.make_automaton()
+    got3 = sorted(nl3[v][0] for v in graph_load.find_names(auto3, nl3, "Rest, water; hearing aids", upper={0, 1, 2})
+                  + graph_load.find_names(auto3, nl3, "people with HIV/AIDS", upper={0, 1, 2}))
+    check("an acronym counts only in capitals", got3 == ["hiv aids", "water"], got3)
+    check("an acronym may be plural or partly small", graph_load.written_upper("nsaid", "avoid NSAIDs")
+          and graph_load.written_upper("hcg", "a raised hCG level") and not graph_load.written_upper("fits", "Fits"))
+    check("odd redirect titles aren't names", not any(map(graph_load.plain_redirect, [".run", "/run", "Drink!", "ReST",
+          "HeAT"])) and all(map(graph_load.plain_redirect, ["Walk", "COPD", "DiGeorge syndrome", "Tylenol"])))
+    check("acronyms are titles in capitals", graph_load.is_acronym("REST") and graph_load.is_acronym("COVID-19")
+          and not graph_load.is_acronym("Rest") and not graph_load.is_acronym("X"))
     check("a name inside a longer one isn't found too", got == ["acid", "fusidic acid", "hepatitis c", "warfarin"], got)
 
 # ---------- graph.get: fails soft ----------
