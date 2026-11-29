@@ -558,6 +558,19 @@ At full size the check showed new noise, fixed in the build on 2026-11-29 (needs
 - **Name lookup leaves out films, songs and the like** when it finds the thing itself: "fire" finds Fire, not
   "Fire (1996 film)". This one is in the app's reader and works on the current map.
 
+**Checked after the rebuild (2026-11-29 09:03).** 696,049 topics, 108,722 typed edges, 12,219,516 links. Take, Fire,
+Bleach and Giardia have no kind now. Symptoms went from 2,477 to 1,034 (275 of them from Wikipedia, down from 588) and
+Treatments from 2,181 to 911; Shivering, Oral rehydration therapy and Tourniquet kept theirs. "Dehydration: prevented
+by" is now Electrolyte and Drink, and Frostbite has no "Not with". Dehydration's related topics are Cholera, Diarrhea,
+Dizziness, Fatigue, Vomiting and the like. In the dev app (`bin/dev`, topic-map @ 639e0d3): status shows the map, a
+topic picture 0.02 s (72 topics), the Condition and Medicine slice 0.08 s (1,058 topics), a path 0.01 s, expand 4 ms,
+search by words and meaning 1.5–1.9 s.
+
+The check then found 1,802 typed edges with a film, album or TV series at one end ("Allopurinol: interacts with
+Transplant (TV series)", "Interstitial cystitis: treated by Nuts (1987 film)"): a list item's link resolved to the
+media article. The build now drops an edge when either end is a media title (needs `build_graph.py load` again). A
+better fix would send those to the thing itself (Organ transplantation, Nut (fruit)).
+
 Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
 has no typed edges. Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
 

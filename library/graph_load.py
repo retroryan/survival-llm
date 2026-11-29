@@ -26,7 +26,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_library as bl  # noqa: E402
-from graph_schema import (fingerprint, QUERY_WORDS, ALIAS_HEADINGS, CONDITION_FIELDS, FOCUS_SOURCES, GENERIC_TOPICS, INFOBOX,
+from graph_schema import (fingerprint, MEDIA, QUERY_WORDS, ALIAS_HEADINGS, CONDITION_FIELDS, FOCUS_SOURCES, GENERIC_TOPICS, INFOBOX,
                           MEDICINE_FIELDS, NEGATED, SAME_TOPIC,  # noqa: E402
                           MEDICINE_HEADINGS, REVIEWED, SYMMETRIC, TEXT_HEADINGS, WIKI_HEADINGS, WIKI_SOURCES, base,
                           heading_rule, norm)
@@ -397,6 +397,8 @@ class Loader:
                 if not b:
                     continue
             if a == b or (how == "section" and tdoc in generic):
+                continue
+            if MEDIA.search(self.tnames[a]) or MEDIA.search(self.tnames[b]):  # "nuts" in a diet list isn't the film
                 continue
             s, e = (b, a) if end == "link" else (a, b)
             if rel in SYMMETRIC and s > e:
