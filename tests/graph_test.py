@@ -191,6 +191,13 @@ if graph_load:
         auto.add_word(" " + n + " ", i)
     auto.make_automaton()
     got = sorted(nl[v][0] for v in graph_load.longest_hits(auto, nl, " fusidic acid warfarin hepatitis c acid "))
+    nl2 = [("acetaminophen dextromethorphan", 1), ("acetaminophen", 2), ("dextromethorphan", 3)]
+    auto2 = ahocorasick.Automaton()
+    for i, (n, _t) in enumerate(nl2):
+        auto2.add_word(" " + n + " ", i)
+    auto2.make_automaton()
+    got2 = sorted(nl2[v][0] for v in graph_load.find_names(auto2, nl2, "Dayquil (containing Acetaminophen, Dextromethorphan)"))
+    check("a name doesn't run across a comma", got2 == ["acetaminophen", "dextromethorphan"], got2)
     check("a name inside a longer one isn't found too", got == ["acid", "fusidic acid", "hepatitis c", "warfarin"], got)
 
 # ---------- graph.get: fails soft ----------

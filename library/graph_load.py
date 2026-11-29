@@ -91,6 +91,16 @@ def longest_hits(auto, name_list, text):
             reach = end
     return out
 
+
+def find_names(auto, name_list, text):
+    """The names in raw text, longest first at each place, never across a comma or semicolon: "Acetaminophen,
+    Dextromethorphan, Pseudoephedrine" is three medicines, not the Acetaminophen/dextromethorphan product."""
+    out = []
+    for piece in re.split(r"[,;]", text):
+        if piece.strip():
+            out.extend(longest_hits(auto, name_list, " " + text_norm(piece) + " "))
+    return out
+
 def matcher_rows(name_rows, tnames):
     """The (name, topic, how) rows text matching may use, best first: titles, then bare titles, then redirects. A
     film or song's bare title ("transplant" from "Transplant (TV series)") never stands for it, and its full title
@@ -516,7 +526,7 @@ class Loader:
                     # cut the passage at its headings so a rule applies to the words under its heading only
                     for seg_head, seg in _segments(text, heading):
                         heading = seg_head
-                        hits = set(longest_hits(auto, self.name_list, " " + text_norm(seg) + " "))
+                        hits = set(find_names(auto, self.name_list, seg))
                         found |= hits
                         if table and page:
                             if seg_head.lower() in ALIAS_HEADINGS:
@@ -574,7 +584,7 @@ class Loader:
             # a bullet in a reviewed source's list ("Serious side effects: - stomach ulcers") is trusted as it is;
             # names in other words need the two topics to be linked as well (text_edges)
             trusted = bool(m) and key in BULLET_TRUSTED and rule[0] in BULLET_RELATIONS
-            for v in longest_hits(auto, self.name_list, " " + text_norm(line) + " "):
+            for v in find_names(auto, self.name_list, line):
                 self.text_cands.append((page, rule[0], rule[1], self.name_list[v][1], pid, head, key,
                                         ("bullet", v) if trusted else v))
 

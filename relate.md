@@ -592,6 +592,14 @@ now (FITS stays the file format: Wikipedia has no plain "Fits"). The acronyms le
 "antibiotics such as fusidic acid" gave Atorvastatin both Fusidic acid and Acid, "hepatitis C" gave Hepatitis too,
 and "herbal medicine" gave Herbal. Text matching now keeps only the longest name at each place (needs `load`).
 
+**Fourth rebuild (2026-11-29, 497 s, 12.5 GB peak).** 102,767 typed edges (from 107,377), 11,851,505 mentions kept
+(from 11,889,824), section matches 347,074 (from 456,754). For Atorvastatin, Ibuprofen, Paracetamol and Dehydration,
+10 of 204 edges went: Acid, Herbal, Hepatitis and Blood pressure (inside "high blood pressure"), Supplement
+(publishing), Electrolyte, and Pseudoephedrine. The last came from MedlinePlus's "Dayquil (containing
+Acetaminophen, Dextromethorphan, Pseudoephedrine)": matching ignored commas, so "acetaminophen, dextromethorphan"
+read as the Acetaminophen/dextromethorphan product and hid the single medicines. Names no longer match across a comma
+or semicolon (needs `load`).
+
 Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
 has no typed edges. Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
 
