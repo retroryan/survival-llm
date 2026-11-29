@@ -206,6 +206,9 @@ if graph_load:
     got3 = sorted(nl3[v][0] for v in graph_load.find_names(auto3, nl3, "Rest, water; hearing aids", upper={0, 1, 2})
                   + graph_load.find_names(auto3, nl3, "people with HIV/AIDS", upper={0, 1, 2}))
     check("an acronym counts only in capitals", got3 == ["hiv aids", "water"], got3)
+    rows4 = graph_load.matcher_rows([("one", 0, 2), ("fifty", 1, 2), ("onion", 2, 0), ("two", 3, 2)],
+                                    ["1", "50 (number)", "Onion", "Luv Is Rage 2"])
+    check("number topics aren't matched in text", [r[0] for r in rows4] == ["onion"], rows4)
     check("an acronym may be plural or partly small", graph_load.written_upper("nsaid", "avoid NSAIDs")
           and graph_load.written_upper("hcg", "a raised hCG level") and not graph_load.written_upper("fits", "Fits"))
     check("odd redirect titles aren't names", not any(map(graph_load.plain_redirect, [".run", "/run", "Drink!", "ReST",

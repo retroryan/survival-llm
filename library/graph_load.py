@@ -131,12 +131,22 @@ def plain_redirect(title):
         return False
     return not (" " not in title and len(title) <= 6 and re.search(r"[a-z][A-Z]", title))
 
+NUMBER = re.compile(r"[\d.,]+( \((the )?number\))?")
+# counting words name no topic: "one or more lumps", "two or more antibiotics"
+NUMBER_WORDS = set("""zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen
+    seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion
+    first second third fourth fifth sixth seventh eighth ninth tenth once twice both several many few single double
+    triple half dozen""".split())
+
+
 def matcher_rows(name_rows, tnames):
     """The (name, topic, how) rows text matching may use, best first: titles, then bare titles, then redirects. A
     film or song's bare title ("transplant" from "Transplant (TV series)") never stands for it, and its full title
     comes after everything else; a bare title several articles share ("mental", "run") is a guess unless a title or
     redirect claims it."""
     media = {tid for tid, t in enumerate(tnames) if t and MEDIA.search(t)}
+    numbers = {tid for tid, t in enumerate(tnames) if t and NUMBER.fullmatch(t)}  # "one or more lumps" isn't 1
+    name_rows = [r for r in name_rows if r[1] not in numbers and r[0] not in NUMBER_WORDS]
     rows = sorted(name_rows, key=lambda r: (r[1] in media, r[2]))
     bare = defaultdict(set)
     for n, tid, how in rows:

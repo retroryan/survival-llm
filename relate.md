@@ -616,9 +616,17 @@ symptoms of schizophrenia. Only five "treated by hCG" edges were real, and two o
 read a marker as a treatment. The first try flagged "diarrhoea" as an acronym because "DIARRHOEA" is also a redirect,
 and lost 66 Diarrhea and 49 NSAID edges; a name is an acronym now only if none of its spellings is a plain word.
 
-Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
-has no typed edges. The topic "1" (the number) still has 4 symptom edges from MedlinePlus lists. A brand's ingredients list ("Dayquil (containing Acetaminophen, ... Pseudoephedrine)") reads as
-"Paracetamol: interacts with Pseudoephedrine". Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
+**Seventh rebuild (2026-11-29, 552 s, 10.6 GB peak).** 102,565 typed edges. Counting words (one, two, four, third,
+both, dozen…) and topics that are numbers ("1", "50 (number)") are no longer names in text, so "one or more hard
+lumps" in MedlinePlus's Symptoms list is no longer a symptom called 1. Against the sixth map, 16 edges went and none
+came. All 16 came from counting words: "1" and "2", 5Star, Four (New Zealand
+TV channel), Three (TV channel) and Third (curling). The first try left out only the number topics, and "one" then
+went to OnePlus.
+
+Still there: "advil" finds WikiMed's Advil, a real article about the brand (it links to Ibuprofen), not a wrong match.
+The Dayquil ingredient list no longer gives an edge. The one Paracetamol–Pseudoephedrine edge left comes from NHS's
+"Taking pseudoephedrine with painkillers", a real warning. Giardia (the organism) gets "Symptom of Giardiasis" from
+MedlinePlus's Symptoms section. Five "treated by hCG" edges went in the sixth rebuild, two of them wrong.
 
 **Measured on this Mac, on the medical build.** The build covered WikiMed, NHS medicines, MedlinePlus, WikEM and
 Outdoors Stack Exchange (`build_graph.py load --only wikimed,nhs-medicines,medlineplus,wikem,se-outdoors`).
