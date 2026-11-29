@@ -130,7 +130,16 @@ NEGATED = re.compile(r"^(impaired|decreased|reduced|diminished|loss of|lack of|a
 QUERY_WORDS = set("""a about after an and any are as at be best by can could did do does doing during for from get
 getting has have help how i if in into is it its make making me my need of on or should so some than that the their
 them then there these they this to treat treating treatment use using want was way ways we what when where which who
-why will with without would you your start starting stop prevent preventing know tell safe safely cure""".split())
+why will with without would you your start starting stop prevent preventing know tell safe safely cure take taking
+took give giving put keep keeping much many long often okay ok more most other just also like try find buy all one out
+up off again very still really go going""".split())
+
+# Titles of films, songs and the like: a name lookup leaves them out when it also finds the thing itself ("fire" finds
+# Fire, not "Fire (1996 film)").
+MEDIA = re.compile(r"\((?:[^)]*\b)?(?:film|song|album|band|novel|tv series|series|video game|game|ep|single|play|"
+                   r"musical|opera|magazine|newspaper|manga|anime|comics?|character|book|poem|painting|sculpture|"
+                   r"rapper|singer|musician|group|duo|soundtrack|miniseries|episode|short story|journal|wrestler|"
+                   r"horse|ship|company|brand)\)\s*$", re.I)
 
 _PAREN = re.compile(r"\s*\([^)]*\)\s*$")
 

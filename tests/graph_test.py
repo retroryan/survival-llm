@@ -155,6 +155,11 @@ check("an NHS heading naming the drug matches the INTERACTS_WITH pattern", rule 
 check("a heading nothing matches has no rule", graph_schema.heading_rule(nhs, "About the author") is None)
 check("a list item saying the thing is missing isn't about it", graph_schema.NEGATED.match("Impaired shivering")
       and graph_schema.NEGATED.match("No shivering") and not graph_schema.NEGATED.match("Shivering, then confusion"))
+M = graph_schema.MEDIA
+check("film and song titles are told from the thing itself", M.search("Fire (1996 film)") and M.search("Bleach (manga)")
+      and M.search("Fire (The Jimi Hendrix Experience song)") and not M.search("Fire (classical element)")
+      and not M.search("Syncope (medicine)") and not M.search("Fire"))
+check("question words like 'take' aren't topic names", {"take", "taking", "use", "how"} <= graph_schema.QUERY_WORDS)
 check("general topics and hand-made merges are normalized names", all(graph_schema.norm(n) == n for n in
       graph_schema.GENERIC_TOPICS | set(graph_schema.SAME_TOPIC) | set(graph_schema.SAME_TOPIC.values())))
 

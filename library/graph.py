@@ -22,9 +22,9 @@ except ImportError:
     np = None
 
 try:
-    from library.graph_schema import GROUPS, QUERY_WORDS, SYMMETRIC, fingerprint, norm, variants
+    from library.graph_schema import GROUPS, MEDIA, QUERY_WORDS, SYMMETRIC, fingerprint, norm, variants
 except ImportError:  # run with library/ itself on the path (build_graph.py)
-    from graph_schema import GROUPS, QUERY_WORDS, SYMMETRIC, fingerprint, norm, variants
+    from graph_schema import GROUPS, MEDIA, QUERY_WORDS, SYMMETRIC, fingerprint, norm, variants
 
 FOLDER = "graph"
 VERSION = 1
@@ -160,7 +160,7 @@ class Graph:
 
         def add(rows):
             for (tid,) in rows:
-                if tid not in seen and len(out) < limit:
+                if tid not in seen and len(out) < limit * 3:
                     seen.add(tid)
                     out.append(tid)
 
@@ -187,7 +187,11 @@ class Graph:
                     exact(" ".join(content[i:i + n]))
                 if out:
                     break
-        return [t for t in (self.topic(x) for x in out) if t]
+        found = [t for t in (self.topic(x) for x in out) if t]
+        if not MEDIA.search(name):  # films and songs only when nothing else matches, or they were asked for
+            plain = [t for t in found if not MEDIA.search(t["name"])]
+            found = plain or found
+        return found[:limit]
 
     # ---------- a topic's neighbours ----------
 

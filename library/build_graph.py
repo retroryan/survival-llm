@@ -37,8 +37,11 @@ def main():
     work = os.path.join(lib, "graph-work")
     os.makedirs(work, exist_ok=True)
     t = time.time()
+    # import both steps now, not when each starts: a code change during the hour-long walk would otherwise load a new
+    # graph_load against the old graph_schema the walk already imported
+    import graph_links
+    import graph_load
     if a.command in ("links", "all"):
-        import graph_links
         db = sqlite3.connect(f"file:{os.path.join(lib, 'index.sqlite')}?mode=ro", uri=True)
         graph_links.doc_index(db, work)
         keys = graph_links.sources(db, only)
@@ -50,7 +53,6 @@ def main():
                 continue
             graph_links.walk(key, lib, work, limit=a.limit, procs=a.procs)
     if a.command in ("load", "all"):
-        import graph_load
         graph_load.load(lib, work, only)
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 << 30 if sys.platform == "darwin" else 1 << 20)
         print(f"peak memory {peak:.1f} GB", flush=True)

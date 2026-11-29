@@ -530,6 +530,37 @@ the library's own structure only.
 evidence, and links live in `topics.sqlite`. Mentions and doc topics live in CSR memmaps. This keeps the app's RAM
 small, and the app works the same with `relate-db` missing.
 
+**Measured on this Mac, on the full build (2026-11-29).** All of the library's 18,079,966 passages and every wiki
+and Stack Exchange site (`build_graph.py all`).
+
+| | |
+|---|---|
+| Walk (links) | about 45 min: Wikipedia is 2,431 s for 7.55 million entries (2,531,710 pages, 4,171,631 redirects); the rest take seconds each. 1.1 GB of walk files in `graph-work/` |
+| Load | 531 s (8.9 min), 10.5 GB peak |
+| Size | 696,049 topics, 109,428 typed edges, 12,223,867 links; 936 MB in `graph/` (`topics.sqlite` 667 MB, mentions 222 MB, Relate 20 MB) |
+| Mentions | 85,485,131 found, 55,595,718 kept; 293 names too common to count |
+| Opening in the app | 0.39 s; with the map open the process is 119–185 MB |
+| Lookups | a name or whole question 1–60 ms; `explore_topic` 2–60 ms; a path through Relate 12 ms |
+| Topic map page | options 0.18 s; a slice of Condition and Medicine 0.34 s (1,063 topics, 1,200 lines, 2.1 MB page); two steps out from Dehydration 44 ms (589 topics) |
+
+Typed edges grow only 7% over the medical build. They come from medical infoboxes and headings, and Wikipedia's
+general articles add few. Wikipedia adds the topics, names, links and mentions.
+
+At full size the check showed new noise, fixed in the build on 2026-11-29 (needs `build_graph.py load` again):
+- **One stray edge gave a topic its kind.** "Take" (the song article, matched in an NHS side-effects list), Fire
+  and Bleach came out as symptoms. A kind from edges now needs two edges and more than half the weight.
+- **Question words are not matched as names in text** (take, use, keep, find and the rest of `QUERY_WORDS`).
+- **"Prevented by" from a Prevention heading can't be a condition or symptom.** MedlinePlus's "drink fluids when
+  you have diarrhea, fever or vomiting" gave "Dehydration: prevented by Diarrhea".
+- **"Not with" from a heading needs a medicine at one end.** MedlinePlus's first-aid "Do not" lists gave
+  "Frostbite: not with Injury, Hair, Smoke".
+- **General topics are left out of Related topics** too, not only typed edges (Signs and symptoms, Death).
+- **Name lookup leaves out films, songs and the like** when it finds the thing itself: "fire" finds Fire, not
+  "Fire (1996 film)". This one is in the app's reader and works on the current map.
+
+Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
+has no typed edges. Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
+
 **Measured on this Mac, on the medical build.** The build covered WikiMed, NHS medicines, MedlinePlus, WikEM and
 Outdoors Stack Exchange (`build_graph.py load --only wikimed,nhs-medicines,medlineplus,wikem,se-outdoors`).
 

@@ -26,7 +26,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_library as bl  # noqa: E402
-from graph_schema import (fingerprint, ALIAS_HEADINGS, CONDITION_FIELDS, FOCUS_SOURCES, GENERIC_TOPICS, INFOBOX,
+from graph_schema import (fingerprint, QUERY_WORDS, ALIAS_HEADINGS, CONDITION_FIELDS, FOCUS_SOURCES, GENERIC_TOPICS, INFOBOX,
                           MEDICINE_FIELDS, NEGATED, SAME_TOPIC,  # noqa: E402
                           MEDICINE_HEADINGS, REVIEWED, SYMMETRIC, TEXT_HEADINGS, WIKI_HEADINGS, WIKI_SOURCES, base,
                           heading_rule, norm)
@@ -79,6 +79,7 @@ def text_norm(s):
 
 class Loader:
     def __init__(self, lib, work, only=None):
+        self.generic = set()  # general topics (GENERIC_TOPICS), set by finish_edges
         self.lib, self.work, self.only = lib, work, only
         self.db = sqlite3.connect(f"file:{os.path.join(lib, 'index.sqlite')}?mode=ro", uri=True)
         import graph_links
@@ -443,7 +444,7 @@ class Loader:
             self.exact.setdefault(n, tid)
             if not self.home[tid]:
                 continue  # a tag-only topic: found through its tags, not by its name in text
-            if len(n) < 4 or n in STOP or n.isdigit() or n.count(" ") > 5 or (n, tid) in seen:
+            if len(n) < 4 or n in STOP or n in QUERY_WORDS or n.isdigit() or n.count(" ") > 5 or (n, tid) in seen:
                 continue
             seen.add((n, tid))
             k = " " + n + " "
@@ -606,30 +607,51 @@ class Loader:
             sec = ed["secs"][0] if ed["secs"] else ""
             src = ed["srcs"][0] if ed["srcs"] else ""
             kept.append((s, rel, e, w, how, sec, ed["ev"][:3], src))
-        generic = {t for t in range(1, len(self.tnames)) if norm(self.tnames[t]) in GENERIC_TOPICS}
+        generic = self.generic = {t for t in range(1, len(self.tnames)) if norm(self.tnames[t]) in GENERIC_TOPICS}
         kept = [k for k in kept if k[0] not in generic and k[2] not in generic]
         kept.sort(key=lambda x: (x[0], x[1], -x[3]))
         self.kept = kept
         # a topic without a kind from its own page gets the one most of its edges imply (weighted), so one stray
         # edge ("Death" under a Treatment heading) doesn't decide it
         votes = defaultdict(lambda: defaultdict(float))
+        edges_for = defaultdict(lambda: defaultdict(int))
+
+        def vote(t, kind, w):
+            votes[t][kind] += w
+            edges_for[t][kind] += 1
+
         for s, rel, e, w, how, _sec, _ev, _src in kept:
             if rel in ("SYMPTOM_OF", "SIDE_EFFECT_OF"):
-                votes[s]["Symptom"] += w
+                vote(s, "Symptom", w)
             if rel == "TREATED_BY" and self.tkind[s] in ("Condition", "Symptom"):
-                votes[e]["Treatment"] += w
+                vote(e, "Treatment", w)
             if rel in ("SYMPTOM_OF", "CAUSES", "RISK_FOR", "COMPLICATION_OF"):
-                votes[e]["Condition"] += w
+                vote(e, "Condition", w)
             if rel == "COMPLICATION_OF":
-                votes[s]["Condition"] += w
+                vote(s, "Condition", w)
             if rel == "IS_A" and self.tkind[s] == "Medicine":
-                votes[e]["Medicine"] += w
+                vote(e, "Medicine", w)
+        # the winner needs two edges and more than half the weight: one stray edge ("Take" in a side-effects list,
+        # "Fire" in the Fire ant article's symptoms) leaves the topic without a kind
         for t, v in votes.items():
             if not self.tkind[t]:
-                self.tkind[t] = max(sorted(v), key=lambda k: v[k])
+                best = max(sorted(v), key=lambda k: v[k])
+                if edges_for[t][best] >= 2 and v[best] > sum(v.values()) / 2:
+                    self.tkind[t] = best
         # "Treatment: treat the hypothermia first" names a condition, not a treatment
-        self.kept = [k for k in kept if not (k[1] == "TREATED_BY" and k[4] != "infobox" and
-                                               self.tkind[k[2]] in ("Condition", "Symptom"))]
+        # From headings only (an infobox says what it means):
+        #  - "Prevention: drink fluids when you have diarrhea" names conditions, not what prevents one
+        #  - "Do not: rub the skin, smoke" is first-aid advice; a contraindication has a medicine at one end
+        ill = ("Condition", "Symptom")
+
+        def noise(k):
+            s, rel, e, how = k[0], k[1], k[2], k[4]
+            if how == "infobox":
+                return False
+            return ((rel == "TREATED_BY" and self.tkind[e] in ill) or (rel == "PREVENTS" and self.tkind[s] in ill)
+                    or (rel == "NOT_WITH" and "Medicine" not in (self.tkind[s], self.tkind[e])))
+
+        self.kept = [k for k in kept if not noise(k)]
         log(f"{len(self.kept):,} typed edges kept of {len(self.edges):,}")
 
     def links_to(self):
@@ -655,6 +677,11 @@ class Loader:
         ua = np.concatenate([ua, co_a])
         ub = np.concatenate([ub, co_b])
         score = np.concatenate([score, co_s])
+        if self.generic:  # "Signs and symptoms", "Death": linked from everything, related to nothing in particular
+            general = np.zeros(T, bool)
+            general[list(self.generic)] = True
+            ok = ~general[ub]
+            ua, ub, score = ua[ok], ub[ok], score[ok]
         rank = np.lexsort((-self.inlinks[ub], -score, ua))
         ua, ub, score = ua[rank], ub[rank], score[rank]
         pos = np.arange(len(ua)) - np.searchsorted(ua, ua)
