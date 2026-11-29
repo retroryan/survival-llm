@@ -184,6 +184,14 @@ if graph_load:
     check("text matching picks the thing, not the film", pick.get("transplant") == "Organ transplantation"
           and pick.get("nuts") == "Nuts" and pick.get("mood") == "Mood (psychology)", pick)
     check("a bare name several articles share isn't matched", "run" not in pick, pick)
+    import ahocorasick
+    nl = [("fusidic acid", 1), ("acid", 2), ("hepatitis", 3), ("hepatitis c", 4), ("warfarin", 5)]
+    auto = ahocorasick.Automaton()
+    for i, (n, _t) in enumerate(nl):
+        auto.add_word(" " + n + " ", i)
+    auto.make_automaton()
+    got = sorted(nl[v][0] for v in graph_load.longest_hits(auto, nl, " fusidic acid warfarin hepatitis c acid "))
+    check("a name inside a longer one isn't found too", got == ["acid", "fusidic acid", "hepatitis c", "warfarin"], got)
 
 # ---------- graph.get: fails soft ----------
 

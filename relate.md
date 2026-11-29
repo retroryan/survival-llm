@@ -586,6 +586,12 @@ The same check found two more kinds of wrong target, each a few dozen edges:
   tendinitis's treatment says "Linux"; "rest" goes to REST (11 edges), since Wikipedia has no plain "Rest" article.
   Not fixed.
 
+**Third rebuild (2026-11-29, 448 s, 11.9 GB peak).** Same counts: 107,377 typed edges, film edges 0. "acid" is Acid
+now (FITS stays the file format: Wikipedia has no plain "Fits"). The acronyms left in section edges are medical
+(HIV/AIDS, COVID-19, CYP3A4, ALS, MDMA, SIDS). Next found: the matcher kept a name found inside a longer one, so NHS's
+"antibiotics such as fusidic acid" gave Atorvastatin both Fusidic acid and Acid, "hepatitis C" gave Hepatitis too,
+and "herbal medicine" gave Herbal. Text matching now keeps only the longest name at each place (needs `load`).
+
 Still there: WikiMed's "Advil" is a brand article of its own (it says "see Ibuprofen"), so "advil" finds Advil, which
 has no typed edges. Giardia (the organism) gets "Symptom of Giardiasis" from MedlinePlus's Symptoms section.
 

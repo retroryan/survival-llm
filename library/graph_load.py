@@ -78,6 +78,19 @@ def text_norm(s):
 
 
 
+
+def longest_hits(auto, name_list, text):
+    """The names auto finds in text, leaving out any found inside a longer one: "fusidic acid" is Fusidic acid, not
+    Acid as well; "hepatitis c" is not Hepatitis."""
+    spans = sorted(((end - len(name_list[v][0]) - 1, end, v) for end, v in auto.iter(text)),
+                   key=lambda x: (x[0], x[0] - x[1]))
+    out, reach = [], -1
+    for start, end, v in spans:
+        if end > reach:
+            out.append(v)
+            reach = end
+    return out
+
 def matcher_rows(name_rows, tnames):
     """The (name, topic, how) rows text matching may use, best first: titles, then bare titles, then redirects. A
     film or song's bare title ("transplant" from "Transplant (TV series)") never stands for it, and its full title
@@ -503,7 +516,7 @@ class Loader:
                     # cut the passage at its headings so a rule applies to the words under its heading only
                     for seg_head, seg in _segments(text, heading):
                         heading = seg_head
-                        hits = {v for _end, v in auto.iter(" " + text_norm(seg) + " ")}
+                        hits = set(longest_hits(auto, self.name_list, " " + text_norm(seg) + " "))
                         found |= hits
                         if table and page:
                             if seg_head.lower() in ALIAS_HEADINGS:
@@ -561,7 +574,7 @@ class Loader:
             # a bullet in a reviewed source's list ("Serious side effects: - stomach ulcers") is trusted as it is;
             # names in other words need the two topics to be linked as well (text_edges)
             trusted = bool(m) and key in BULLET_TRUSTED and rule[0] in BULLET_RELATIONS
-            for _end, v in auto.iter(" " + text_norm(line) + " "):
+            for v in longest_hits(auto, self.name_list, " " + text_norm(line) + " "):
                 self.text_cands.append((page, rule[0], rule[1], self.name_list[v][1], pid, head, key,
                                         ("bullet", v) if trusted else v))
 
